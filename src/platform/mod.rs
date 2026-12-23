@@ -2,6 +2,9 @@ use crate::domain::{DnsConfig, DnsStatus};
 use crate::error::Result;
 use std::sync::Arc;
 
+mod instance;
+pub use instance::{claim_instance, show_already_running};
+
 #[cfg(not(windows))]
 mod unsupported;
 #[cfg(windows)]

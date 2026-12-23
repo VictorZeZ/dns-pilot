@@ -10,10 +10,21 @@ mod ui;
 mod update;
 
 fn main() -> eframe::Result {
+    // Checked before elevating, so a second copy never shows a UAC prompt.
+    // The claim is released again to let the elevated copy take it.
+    if platform::claim_instance().is_none() {
+        platform::show_already_running();
+        return Ok(());
+    }
     // An elevated copy takes over if the user accepts the UAC prompt.
     if platform::relaunch_elevated() {
         return Ok(());
     }
+    // Held until the app exits.
+    let Some(_instance) = platform::claim_instance() else {
+        platform::show_already_running();
+        return Ok(());
+    };
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([444.0, 660.0])
