@@ -55,6 +55,11 @@ impl DnsApp {
 }
 
 impl eframe::App for DnsApp {
+    // Transparent background so the rounded corners and shadow are visible.
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll();
         if let Some(action) = crate::ui::show(ctx, &mut self.state) {

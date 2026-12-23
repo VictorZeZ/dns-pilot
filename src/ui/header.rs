@@ -1,10 +1,13 @@
 use super::{theme, widgets};
-use eframe::egui::{self, Align, Image, Layout, Sense, ViewportCommand, include_image};
+use crate::app::AppState;
+use eframe::egui::{self, Align, Image, Layout, Rounding, Sense, Ui, ViewportCommand, include_image};
 
 /// Custom title bar that replaces the Windows one.
-pub fn show(ctx: &egui::Context) {
-    let frame = egui::Frame::none().fill(theme::SURFACE).inner_margin(egui::Margin::symmetric(12.0, 8.0));
-    egui::TopBottomPanel::top("header").frame(frame).show_separator_line(false).show(ctx, |ui| {
+pub fn show(ui: &mut Ui, state: &mut AppState) {
+    let ctx = ui.ctx().clone();
+    let top = Rounding { nw: 13.0, ne: 13.0, sw: 0.0, se: 0.0 };
+    let frame = egui::Frame::none().fill(theme::SURFACE).rounding(top).inner_margin(egui::Margin::symmetric(12.0, 8.0));
+    frame.show(ui, |ui| {
         let bar = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 36.0));
         // Registered first, so the window buttons on top still receive clicks.
         if ui.interact(bar, ui.id().with("drag"), Sense::click_and_drag()).drag_started() {
@@ -26,6 +29,11 @@ pub fn show(ctx: &egui::Context) {
                 let minimize = include_image!("../../assets/minimize.svg");
                 if widgets::icon_button(ui, minimize, "Minimize", theme::FIELD, 0.0) {
                     ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+                }
+                let logs = include_image!("../../assets/logs.svg");
+                let label = if state.show_logs { "Back to DNS" } else { "Activity log" };
+                if widgets::icon_button(ui, logs, label, theme::ACCENT, 0.0) {
+                    state.show_logs = !state.show_logs;
                 }
             });
         });

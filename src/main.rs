@@ -1,8 +1,10 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// No console window in any build; logs are shown inside the app.
+#![windows_subsystem = "windows"]
 
 mod app;
 mod domain;
 mod error;
+mod journal;
 mod platform;
 mod ui;
 
@@ -13,12 +15,19 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([420.0, 620.0])
+            .with_inner_size([444.0, 660.0])
             .with_resizable(false)
-            .with_decorations(false),
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_icon(eframe::egui::IconData {
+                rgba: include_bytes!("../assets/icon.rgba").to_vec(),
+                width: 256,
+                height: 256,
+            }),
         centered: true,
         ..Default::default()
     };
+    journal::add("DNS Pilot started");
     eframe::run_native(
         "DNS Pilot",
         options,

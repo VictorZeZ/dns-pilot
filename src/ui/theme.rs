@@ -9,8 +9,11 @@ pub const MUTED: Color32 = Color32::from_rgb(150, 164, 184);
 pub const SUCCESS: Color32 = Color32::from_rgb(82, 196, 140);
 pub const DANGER: Color32 = Color32::from_rgb(215, 82, 94);
 
-/// Duration of every transition, in seconds.
-pub const ANIM: f32 = 0.16;
+/// Transition durations in seconds: hover feels instant, movement stays visible.
+pub const HOVER: f32 = 0.06;
+pub const ANIM: f32 = 0.12;
+pub const PAGE: f32 = 0.2;
+pub const BORDER: Color32 = Color32::from_rgb(58, 72, 94);
 
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;

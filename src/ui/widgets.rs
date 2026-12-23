@@ -1,4 +1,4 @@
-use super::theme::{self, ANIM, mix};
+use super::theme::{self, ANIM, HOVER, mix};
 use eframe::egui::{self, Align2, Color32, FontId, Image, Rect, Sense, Stroke, Ui, vec2};
 
 fn text(ui: &Ui, pos: egui::Pos2, align: Align2, value: &str, color: Color32) {
@@ -21,7 +21,7 @@ pub fn button(ui: &mut Ui, label: &str, fill: Color32, width: f32, enabled: bool
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(width, 38.0), sense);
     let ctx = ui.ctx();
-    let hover = ctx.animate_bool_with_time(response.id, enabled && response.hovered(), ANIM);
+    let hover = ctx.animate_bool_with_time(response.id, enabled && response.hovered(), HOVER);
     let on = ctx.animate_bool_with_time(response.id.with("on"), enabled, ANIM);
     let color = mix(mix(theme::FIELD, fill, on), Color32::WHITE, hover * 0.14);
     let shape = if response.is_pointer_button_down_on() { rect.shrink(1.5) } else { rect };
@@ -42,7 +42,7 @@ pub fn icon_button(
     angle: f32,
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
-    let t = ui.ctx().animate_bool_with_time(response.id, response.hovered(), ANIM);
+    let t = ui.ctx().animate_bool_with_time(response.id, response.hovered(), HOVER);
     ui.painter().rect_filled(rect, 8.0_f32, hover_fill.gamma_multiply(t));
     Image::new(icon)
         .tint(mix(theme::MUTED, theme::TEXT, t))
@@ -67,7 +67,7 @@ pub fn segmented(ui: &mut Ui, labels: [&str; 2], selected: usize) -> Option<usiz
         let r = part(i as f32);
         let response = ui.interact(r, base.id.with(i), Sense::click());
         let hovered = response.hovered() && i != selected;
-        let t = ui.ctx().animate_bool_with_time(response.id, hovered, ANIM);
+        let t = ui.ctx().animate_bool_with_time(response.id, hovered, HOVER);
         ui.painter().rect_filled(r, 8.0_f32, Color32::from_white_alpha((t * 14.0) as u8));
         text(ui, r.center(), Align2::CENTER_CENTER, label, theme::TEXT);
         if response.clicked() {
@@ -95,7 +95,7 @@ pub fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) {
         });
     let (edit, rect) = (inner.inner, inner.response.rect);
     let ctx = ui.ctx();
-    let hover = ctx.animate_bool_with_time(edit.id.with("hover"), ui.rect_contains_pointer(rect), ANIM);
+    let hover = ctx.animate_bool_with_time(edit.id.with("hover"), ui.rect_contains_pointer(rect), HOVER);
     let focus = ctx.animate_bool_with_time(edit.id.with("focus"), edit.has_focus(), ANIM);
     let color = mix(mix(theme::SURFACE, theme::MUTED, hover), theme::ACCENT, focus);
     ui.painter().rect_stroke(rect, 8.0_f32, Stroke::new(1.0 + focus, color));
@@ -103,11 +103,11 @@ pub fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) {
 
 fn row(ui: &Ui, rect: Rect, id: egui::Id, label: &str, active: bool) -> egui::Response {
     let response = ui.interact(rect, id, Sense::click());
-    let t = ui.ctx().animate_bool_with_time(id, response.hovered(), ANIM);
+    let t = ui.ctx().animate_bool_with_time(id, response.hovered(), HOVER);
     let base = if active { mix(theme::FIELD, theme::ACCENT, 0.35) } else { theme::FIELD };
     ui.painter().rect_filled(rect, 8.0_f32, mix(base, theme::ACCENT, t * 0.5));
     let inside = ui.painter().with_clip_rect(rect.shrink2(vec2(34.0, 0.0)).translate(vec2(-22.0, 0.0)));
-    let pos = rect.left_center() + vec2(12.0 + t * 3.0, 0.0);
+    let pos = rect.left_center() + vec2(12.0, 0.0);
     inside.text(pos, Align2::LEFT_CENTER, label, FontId::proportional(15.0), theme::TEXT);
     response
 }

@@ -1,21 +1,71 @@
 use super::{header, theme, widgets};
 use crate::app::{Action, AppState, Notice};
 use crate::domain::IpFamily;
+use crate::journal;
 use eframe::egui::{self, RichText, Ui, include_image};
 
-/// Draws the screen and returns what the user asked for, if anything.
+/// Draws the window and returns what the user asked for, if anything.
 pub fn show(ctx: &egui::Context, state: &mut AppState) -> Option<Action> {
-    header::show(ctx);
     let mut action = None;
-    let frame = egui::Frame::none().fill(theme::BG).inner_margin(20.0_f32);
-    egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            widgets::card(ui, |ui| adapter(ui, state, &mut action));
-            widgets::card(ui, |ui| editor(ui, state, &mut action));
-            feedback(ui, state);
-        });
+    let window = egui::Frame::none()
+        .fill(theme::BG)
+        .rounding(14.0_f32)
+        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+        .shadow(egui::epaint::Shadow {
+            offset: egui::vec2(0.0, 3.0),
+            blur: 12.0,
+            spread: 0.0,
+            color: egui::Color32::from_black_alpha(110),
+        })
+        .outer_margin(12.0_f32)
+        .inner_margin(1.0_f32);
+    egui::CentralPanel::default().frame(window).show(ctx, |ui| {
+        header::show(ui, state);
+        let body = ui.available_rect_before_wrap();
+        ui.allocate_rect(body, egui::Sense::hover());
+        let t = ui.ctx().animate_bool_with_time(ui.id().with("page"), state.show_logs, theme::PAGE);
+        let slide = t * t * (3.0 - 2.0 * t) * body.width();
+        if t < 1.0 {
+            page(ui, body, -slide, "main", |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    widgets::card(ui, |ui| adapter(ui, state, &mut action));
+                    widgets::card(ui, |ui| editor(ui, state, &mut action));
+                    feedback(ui, state);
+                });
+            });
+        }
+        if t > 0.0 {
+            page(ui, body, body.width() - slide, "logs", logs);
+        }
     });
     action
+}
+
+/// Places a full page at a horizontal offset, clipped to the window body.
+fn page(ui: &mut Ui, body: egui::Rect, x: f32, id: &str, content: impl FnOnce(&mut Ui)) {
+    let rect = body.shrink(18.0).translate(egui::vec2(x, 0.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    child.set_clip_rect(body.intersect(ui.clip_rect()));
+    child.push_id(id, content);
+}
+
+fn logs(ui: &mut Ui) {
+    let lines = journal::lines();
+    ui.label(RichText::new("Activity log").size(20.0).strong().color(theme::TEXT));
+    ui.horizontal(|ui| {
+        if widgets::button(ui, "Copy", theme::SURFACE, 90.0, !lines.is_empty()) {
+            ui.output_mut(|o| o.copied_text = lines.join("\n"));
+        }
+        if widgets::button(ui, "Clear log", theme::SURFACE, 100.0, !lines.is_empty()) {
+            journal::clear();
+        }
+    });
+    egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink(false).show(ui, |ui| {
+        for line in &lines {
+            let color = if line.contains("Error:") { theme::DANGER } else { theme::MUTED };
+            ui.label(RichText::new(line).monospace().color(color));
+        }
+    });
 }
 
 fn muted(ui: &mut Ui, text: &str) {

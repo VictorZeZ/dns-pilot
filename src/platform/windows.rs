@@ -39,9 +39,7 @@ pub fn relaunch_elevated() -> bool {
 }
 
 fn run(program: &str, args: &[&str]) -> Result<()> {
-    if cfg!(debug_assertions) {
-        eprintln!("[run] {program} {args:?}");
-    }
+    crate::journal::add(format!("> {program} {}", args.join(" ")));
     let out = Command::new(program).args(args).creation_flags(CREATE_NO_WINDOW).output()?;
     if out.status.success() {
         return Ok(());

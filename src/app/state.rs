@@ -21,6 +21,7 @@ pub struct AppState {
     pub status: DnsStatus,
     pub notice: Option<Notice>,
     pub busy: bool,
+    pub show_logs: bool,
 }
 
 impl Default for AppState {
@@ -33,6 +34,7 @@ impl Default for AppState {
             status: DnsStatus::default(),
             notice: None,
             busy: false,
+            show_logs: false,
         }
     }
 }
@@ -47,6 +49,11 @@ impl AppState {
         self.adapters = outcome.adapters;
         self.selected = outcome.selected;
         self.status = outcome.status;
+        match &outcome.result {
+            Err(e) => crate::journal::add(format!("Error: {e}")),
+            Ok(Some(message)) => crate::journal::add(message),
+            Ok(None) => crate::journal::add(format!("Found {} adapter(s)", self.adapters.len())),
+        }
         self.notice = match outcome.result {
             Err(e) => Some(Notice::Error(e.to_string())),
             Ok(message) => message.map(|m| Notice::Success(m.into())),
