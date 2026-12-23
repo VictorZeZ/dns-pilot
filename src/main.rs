@@ -7,10 +7,15 @@ mod platform;
 mod ui;
 
 fn main() -> eframe::Result {
+    // An elevated copy takes over if the user accepts the UAC prompt.
+    if platform::relaunch_elevated() {
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([420.0, 580.0])
-            .with_min_inner_size([380.0, 540.0]),
+            .with_inner_size([420.0, 620.0])
+            .with_resizable(false)
+            .with_decorations(false),
         centered: true,
         ..Default::default()
     };
@@ -18,6 +23,7 @@ fn main() -> eframe::Result {
         "DNS Pilot",
         options,
         Box::new(|cc| {
+            egui_extras::install_image_loaders(&cc.egui_ctx);
             ui::theme::apply(&cc.egui_ctx);
             Ok(Box::new(app::DnsApp::new(cc.egui_ctx.clone(), platform::backend())))
         }),

@@ -20,3 +20,11 @@ pub fn backend() -> Arc<dyn DnsBackend> {
     #[cfg(not(windows))]
     return Arc::new(unsupported::Unsupported);
 }
+
+/// Returns true when an elevated copy was started and this process should exit.
+pub fn relaunch_elevated() -> bool {
+    #[cfg(windows)]
+    return windows::relaunch_elevated();
+    #[cfg(not(windows))]
+    return false;
+}

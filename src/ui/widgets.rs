@@ -1,32 +1,154 @@
-use super::theme;
-use eframe::egui::{self, Button, Color32, RichText, Stroke, Ui};
+use super::theme::{self, ANIM, mix};
+use eframe::egui::{self, Align2, Color32, FontId, Image, Rect, Sense, Stroke, Ui, vec2};
+
+fn text(ui: &Ui, pos: egui::Pos2, align: Align2, value: &str, color: Color32) {
+    ui.painter().text(pos, align, value, FontId::proportional(15.0), color);
+}
 
 pub fn card(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
     egui::Frame::none()
         .fill(theme::SURFACE)
-        .rounding(12.0)
-        .inner_margin(16.0)
+        .rounding(12.0_f32)
+        .inner_margin(16.0_f32)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             content(ui);
         });
 }
 
-pub fn button(text: &str, fill: Color32, width: f32) -> Button<'_> {
-    Button::new(RichText::new(text).color(theme::TEXT).strong())
-        .fill(fill)
-        .stroke(Stroke::NONE)
-        .min_size(egui::vec2(width, 38.0))
+pub fn button(ui: &mut Ui, label: &str, fill: Color32, width: f32, enabled: bool) -> bool {
+    let enabled = enabled && ui.is_enabled();
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 38.0), sense);
+    let ctx = ui.ctx();
+    let hover = ctx.animate_bool_with_time(response.id, enabled && response.hovered(), ANIM);
+    let on = ctx.animate_bool_with_time(response.id.with("on"), enabled, ANIM);
+    let color = mix(mix(theme::FIELD, fill, on), Color32::WHITE, hover * 0.14);
+    let shape = if response.is_pointer_button_down_on() { rect.shrink(1.5) } else { rect };
+    ui.painter().rect_filled(shape, 8.0_f32, color);
+    if response.has_focus() {
+        ui.painter().rect_stroke(shape, 8.0_f32, Stroke::new(1.5_f32, theme::TEXT));
+    }
+    text(ui, rect.center(), Align2::CENTER_CENTER, label, mix(theme::MUTED, theme::TEXT, on));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    response.clicked()
+}
+
+pub fn icon_button(
+    ui: &mut Ui,
+    icon: egui::ImageSource<'_>,
+    label: &str,
+    hover_fill: Color32,
+    angle: f32,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
+    let t = ui.ctx().animate_bool_with_time(response.id, response.hovered(), ANIM);
+    ui.painter().rect_filled(rect, 8.0_f32, hover_fill.gamma_multiply(t));
+    Image::new(icon)
+        .tint(mix(theme::MUTED, theme::TEXT, t))
+        .rotate(angle, egui::Vec2::splat(0.5))
+        .paint_at(ui, Rect::from_center_size(rect.center(), vec2(18.0, 18.0)));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response.on_hover_text(label).clicked()
+}
+
+/// Two options with a highlight that slides between them.
+pub fn segmented(ui: &mut Ui, labels: [&str; 2], selected: usize) -> Option<usize> {
+    let (rect, base) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    ui.painter().rect_filled(rect, 10.0_f32, theme::FIELD);
+    let half = rect.width() / 2.0;
+    let pos = ui.ctx().animate_value_with_time(base.id, selected as f32, ANIM);
+    let part = |x: f32| {
+        Rect::from_min_size(rect.min + vec2(x * half, 0.0), vec2(half, rect.height())).shrink(3.0)
+    };
+    ui.painter().rect_filled(part(pos), 8.0_f32, theme::ACCENT);
+    let mut clicked = None;
+    for (i, label) in labels.into_iter().enumerate() {
+        let r = part(i as f32);
+        let response = ui.interact(r, base.id.with(i), Sense::click());
+        let hovered = response.hovered() && i != selected;
+        let t = ui.ctx().animate_bool_with_time(response.id, hovered, ANIM);
+        ui.painter().rect_filled(r, 8.0_f32, Color32::from_white_alpha((t * 14.0) as u8));
+        text(ui, r.center(), Align2::CENTER_CENTER, label, theme::TEXT);
+        if response.clicked() {
+            clicked = Some(i);
+        }
+    }
+    clicked
 }
 
 pub fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) {
-    let label = ui.label(RichText::new(label).color(theme::MUTED));
-    ui.add(
-        egui::TextEdit::singleline(value)
-            .hint_text(hint)
-            .font(egui::TextStyle::Monospace)
-            .margin(egui::Margin::symmetric(10.0, 9.0))
-            .desired_width(f32::INFINITY),
-    )
-    .labelled_by(label.id);
+    let label = ui.label(egui::RichText::new(label).color(theme::MUTED));
+    let inner = egui::Frame::none()
+        .fill(theme::FIELD)
+        .rounding(8.0_f32)
+        .inner_margin(egui::Margin::symmetric(10.0, 10.0))
+        .show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::singleline(value)
+                    .frame(false)
+                    .hint_text(hint)
+                    .font(egui::TextStyle::Monospace)
+                    .desired_width(f32::INFINITY),
+            )
+            .labelled_by(label.id)
+        });
+    let (edit, rect) = (inner.inner, inner.response.rect);
+    let ctx = ui.ctx();
+    let hover = ctx.animate_bool_with_time(edit.id.with("hover"), ui.rect_contains_pointer(rect), ANIM);
+    let focus = ctx.animate_bool_with_time(edit.id.with("focus"), edit.has_focus(), ANIM);
+    let color = mix(mix(theme::SURFACE, theme::MUTED, hover), theme::ACCENT, focus);
+    ui.painter().rect_stroke(rect, 8.0_f32, Stroke::new(1.0 + focus, color));
+}
+
+fn row(ui: &Ui, rect: Rect, id: egui::Id, label: &str, active: bool) -> egui::Response {
+    let response = ui.interact(rect, id, Sense::click());
+    let t = ui.ctx().animate_bool_with_time(id, response.hovered(), ANIM);
+    let base = if active { mix(theme::FIELD, theme::ACCENT, 0.35) } else { theme::FIELD };
+    ui.painter().rect_filled(rect, 8.0_f32, mix(base, theme::ACCENT, t * 0.5));
+    let inside = ui.painter().with_clip_rect(rect.shrink2(vec2(34.0, 0.0)).translate(vec2(-22.0, 0.0)));
+    let pos = rect.left_center() + vec2(12.0 + t * 3.0, 0.0);
+    inside.text(pos, Align2::LEFT_CENTER, label, FontId::proportional(15.0), theme::TEXT);
+    response
+}
+
+/// A select box whose list slides open inside the layout.
+pub fn dropdown(ui: &mut Ui, items: &[String], selected: Option<&str>) -> Option<String> {
+    let id = ui.make_persistent_id("adapter_dropdown");
+    let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let width = ui.available_width();
+
+    let (head, _) = ui.allocate_exact_size(vec2(width, 38.0), Sense::hover());
+    let header = row(ui, head, id.with("head"), selected.unwrap_or("No active adapter"), false);
+    if header.clicked() {
+        open = !open;
+    }
+    let t = ui.ctx().animate_bool_with_time(id.with("open"), open, ANIM);
+    Image::new(egui::include_image!("../../assets/chevron.svg"))
+        .tint(theme::MUTED)
+        .rotate(t * std::f32::consts::PI, egui::Vec2::splat(0.5))
+        .paint_at(ui, Rect::from_center_size(head.right_center() - vec2(18.0, 0.0), vec2(16.0, 16.0)));
+
+    let mut picked = None;
+    if t > 0.0 {
+        let full = items.len() as f32 * 36.0;
+        let (list, _) = ui.allocate_exact_size(vec2(width, full * t), Sense::hover());
+        ui.scope(|ui| {
+            ui.set_clip_rect(list.intersect(ui.clip_rect()));
+            for (i, item) in items.iter().enumerate() {
+                let min = list.min + vec2(0.0, i as f32 * 36.0);
+                let rect = Rect::from_min_size(min, vec2(width, 34.0));
+                let active = selected == Some(item.as_str());
+                if row(ui, rect, id.with(i), item, active).clicked() {
+                    picked = Some(item.clone());
+                    open = false;
+                }
+            }
+        });
+    }
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        open = false;
+    }
+    ui.data_mut(|d| d.insert_temp(id, open));
+    picked
 }

@@ -1,75 +1,72 @@
-use super::{theme, widgets};
+use super::{header, theme, widgets};
 use crate::app::{Action, AppState, Notice};
 use crate::domain::IpFamily;
-use eframe::egui::{self, RichText, Ui};
+use eframe::egui::{self, RichText, Ui, include_image};
 
 /// Draws the screen and returns what the user asked for, if anything.
 pub fn show(ctx: &egui::Context, state: &mut AppState) -> Option<Action> {
+    header::show(ctx);
     let mut action = None;
-    let frame = egui::Frame::none().fill(theme::BG).inner_margin(20.0);
+    let frame = egui::Frame::none().fill(theme::BG).inner_margin(20.0_f32);
     egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.label(RichText::new("DNS Pilot").size(26.0).strong().color(theme::TEXT));
-            ui.label(RichText::new("Choose a network and set its DNS servers.").color(theme::MUTED));
-            ui.add_space(8.0);
-            ui.add_enabled_ui(!state.busy, |ui| {
-                widgets::card(ui, |ui| adapter_picker(ui, state, &mut action));
-                widgets::card(ui, |ui| editor(ui, state, &mut action));
-            });
+            widgets::card(ui, |ui| adapter(ui, state, &mut action));
+            widgets::card(ui, |ui| editor(ui, state, &mut action));
             feedback(ui, state);
         });
     });
     action
 }
 
-fn adapter_picker(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
-    ui.label(RichText::new("Network adapter").color(theme::MUTED));
+fn muted(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).color(theme::MUTED));
+}
+
+fn adapter(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
     ui.horizontal(|ui| {
-        let current = state.selected.clone().unwrap_or_else(|| "No active adapter".into());
-        egui::ComboBox::from_id_salt("adapter")
-            .width(ui.available_width() - 90.0)
-            .selected_text(current)
-            .show_ui(ui, |ui| {
-                for name in &state.adapters {
-                    let chosen = state.selected.as_ref() == Some(name);
-                    if ui.selectable_label(chosen, name).clicked() {
-                        state.selected = Some(name.clone());
-                        *action = Some(Action::Refresh);
-                    }
-                }
-            });
-        if ui.button("Refresh").clicked() {
+        muted(ui, "Network adapter");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let angle = if state.busy {
+                ui.ctx().request_repaint();
+                ui.input(|i| i.time) as f32 * 6.0
+            } else {
+                0.0
+            };
+            let icon = include_image!("../../assets/refresh.svg");
+            if widgets::icon_button(ui, icon, "Refresh", theme::FIELD, angle) && !state.busy {
+                *action = Some(Action::Refresh);
+            }
+        });
+    });
+    if let Some(name) = widgets::dropdown(ui, &state.adapters, state.selected.as_deref()) {
+        if !state.busy {
+            state.selected = Some(name);
             *action = Some(Action::Refresh);
         }
-    });
+    }
 
-    if state.status.is_custom() {
-        for (label, servers) in [("IPv4", &state.status.v4), ("IPv6", &state.status.v6)] {
-            if !servers.is_empty() {
-                let text = format!("{label}: {}", servers.join(", "));
-                ui.label(RichText::new(text).color(theme::SUCCESS));
-            }
+    if !state.status.is_custom() {
+        muted(ui, "No manual DNS is set.");
+    }
+    for (label, servers) in [("IPv4", &state.status.v4), ("IPv6", &state.status.v6)] {
+        if !servers.is_empty() {
+            let text = format!("{label}: {}", servers.join(", "));
+            ui.label(RichText::new(text).color(theme::SUCCESS));
         }
-        let clear = widgets::button("Clear DNS", theme::DANGER.gamma_multiply(0.7), ui.available_width());
-        if ui.add(clear).on_hover_text("Return IPv4 and IPv6 DNS to automatic").clicked() {
-            *action = Some(Action::Clear);
-        }
-    } else if state.selected.is_some() {
-        ui.label(RichText::new("DNS is set automatically.").color(theme::MUTED));
+    }
+    let enabled = state.status.is_custom() && !state.busy;
+    if widgets::button(ui, "Clear DNS", theme::DANGER, ui.available_width(), enabled) {
+        *action = Some(Action::Clear);
     }
 }
 
 fn editor(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
-    ui.horizontal(|ui| {
-        let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
-        for family in [IpFamily::V4, IpFamily::V6] {
-            let fill = if state.family == family { theme::ACCENT } else { theme::FIELD };
-            if ui.add(widgets::button(family.label(), fill, width)).clicked() {
-                state.family = family;
-                state.notice = None;
-            }
-        }
-    });
+    let families = [IpFamily::V4, IpFamily::V6];
+    let labels = families.map(IpFamily::label);
+    if let Some(i) = widgets::segmented(ui, labels, state.family as usize) {
+        state.family = families[i];
+        state.notice = None;
+    }
 
     let (first, second) = state.family.example();
     let [primary, secondary] = &mut state.inputs[state.family as usize];
@@ -77,26 +74,19 @@ fn editor(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
     widgets::field(ui, "Alternate DNS (optional)", secondary, second);
 
     let validation = state.config();
-    // Stay quiet until the user has typed something.
     let typed = state.inputs[state.family as usize].iter().any(|s| !s.is_empty());
     if let (true, Err(message)) = (typed, &validation) {
         ui.label(RichText::new(message).color(theme::DANGER));
     }
     ui.add_space(4.0);
-    let ready = validation.is_ok() && state.selected.is_some();
-    let apply = widgets::button("Apply DNS", theme::ACCENT, ui.available_width());
-    if ui.add_enabled(ready, apply).clicked() {
+    let ready = validation.is_ok() && state.selected.is_some() && !state.busy;
+    if widgets::button(ui, "Apply DNS", theme::ACCENT, ui.available_width(), ready) {
         *action = Some(Action::Apply);
     }
 }
 
 fn feedback(ui: &mut Ui, state: &AppState) {
-    if state.busy {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label("Working…");
-        });
-    } else if let Some(notice) = &state.notice {
+    if let Some(notice) = &state.notice {
         let (text, color) = match notice {
             Notice::Success(t) => (t, theme::SUCCESS),
             Notice::Error(t) => (t, theme::DANGER),

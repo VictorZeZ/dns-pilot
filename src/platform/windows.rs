@@ -1,101 +1,130 @@
 use super::DnsBackend;
 use crate::domain::{DnsConfig, DnsStatus};
 use crate::error::{Error, Result};
-use std::os::windows::process::CommandExt;
+use ipconfig::{Adapter, IfType, OperStatus};
+use std::os::windows::{ffi::OsStrExt, process::CommandExt};
 use std::process::Command;
+use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use winreg::{RegKey, enums::HKEY_LOCAL_MACHINE};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub struct WindowsDns;
 
-/// Runs a PowerShell script without flashing a console window.
-fn powershell(script: &str) -> Result<String> {
-    let script = format!(
-        "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; {script}"
-    );
-    if cfg!(debug_assertions) {
-        eprintln!("[powershell] {script}");
-    }
-    let out = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()?;
-    if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned());
-    }
-    let err = String::from_utf8_lossy(&out.stderr);
-    if cfg!(debug_assertions) {
-        eprintln!("[powershell error] {err}");
-    }
-    let lower = err.to_lowercase();
-    Err(Error::Command(
-        if lower.contains("access is denied") || lower.contains("permissiondenied") {
-            "Access denied. Run DNS Pilot as administrator.".into()
-        } else {
-            err.lines().next().unwrap_or("The command failed.").to_owned()
-        },
-    ))
+fn is_admin() -> bool {
+    // SAFETY: takes no arguments and only reads the process token.
+    unsafe { IsUserAnAdmin() != 0 }
 }
 
-/// PowerShell single-quoted literal (it also treats curly quotes as quotes).
-fn quote(text: &str) -> String {
-    let mut out = String::from("'");
-    for c in text.chars() {
-        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
-            out.push(c);
-        }
-        out.push(c);
+pub fn relaunch_elevated() -> bool {
+    if is_admin() {
+        return false;
     }
-    out.push('\'');
-    out
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let file: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
+    let verb: Vec<u16> = "runas".encode_utf16().chain(Some(0)).collect();
+    // SAFETY: both strings are NUL-terminated and outlive the call.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    result as usize > 32
+}
+
+fn run(program: &str, args: &[&str]) -> Result<()> {
+    if cfg!(debug_assertions) {
+        eprintln!("[run] {program} {args:?}");
+    }
+    let out = Command::new(program).args(args).creation_flags(CREATE_NO_WINDOW).output()?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().find(|l| !l.trim().is_empty());
+    Err(Error::Command(line.unwrap_or("The command failed.").trim().to_owned()))
+}
+
+fn require_admin() -> Result<()> {
+    if is_admin() {
+        Ok(())
+    } else {
+        Err(Error::Command("Restart DNS Pilot and allow the Windows permission prompt.".into()))
+    }
+}
+
+/// Native IP Helper call: takes milliseconds, unlike starting PowerShell.
+fn active_adapters() -> Result<Vec<Adapter>> {
+    let mut list = ipconfig::get_adapters().map_err(|e| Error::Command(e.to_string()))?;
+    list.retain(|a| {
+        a.oper_status() == OperStatus::IfOperStatusUp && a.if_type() != IfType::SoftwareLoopback
+    });
+    // Adapters with a gateway are the ones actually reaching the network.
+    list.sort_by_key(|a| a.gateways().is_empty());
+    Ok(list)
 }
 
 impl DnsBackend for WindowsDns {
     fn adapters(&self) -> Result<Vec<String>> {
-        // Physical adapters first, so the default selection is not a VPN or virtual one.
-        let out = powershell(
-            "Get-NetAdapter | Where-Object Status -eq 'Up' | \
-             Sort-Object @{e={-not $_.HardwareInterface}}, Name | ForEach-Object Name",
-        )?;
-        Ok(out.lines().map(str::to_owned).collect())
+        Ok(active_adapters()?.iter().map(|a| a.friendly_name().to_owned()).collect())
     }
 
     fn status(&self, adapter: &str) -> Result<DnsStatus> {
+        let list = active_adapters()?;
+        let Some(found) = list.iter().find(|a| a.friendly_name() == adapter) else {
+            return Ok(DnsStatus::default());
+        };
         // The registry NameServer value holds only manual entries, never DHCP ones.
-        let out = powershell(&format!(
-            "$g=(Get-NetAdapter | Where-Object Name -eq {}).InterfaceGuid; \
-             foreach($s in 'Tcpip','Tcpip6'){{ \
-             $p=\"HKLM:\\SYSTEM\\CurrentControlSet\\Services\\$s\\Parameters\\Interfaces\\$g\"; \
-             'row:' + (Get-ItemProperty -Path $p -ErrorAction SilentlyContinue).NameServer }}",
-            quote(adapter)
-        ))?;
-        let mut rows = out.lines().filter_map(|l| l.strip_prefix("row:")).map(|row| {
-            row.split([',', ' '])
+        let read = |service: &str| -> Vec<String> {
+            let path = format!(
+                r"SYSTEM\CurrentControlSet\Services\{service}\Parameters\Interfaces\{}",
+                found.adapter_name()
+            );
+            RegKey::predef(HKEY_LOCAL_MACHINE)
+                .open_subkey(path)
+                .and_then(|key| key.get_value::<String, _>("NameServer"))
+                .unwrap_or_default()
+                .split([',', ' '])
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
-                .collect::<Vec<_>>()
-        });
-        Ok(DnsStatus {
-            v4: rows.next().unwrap_or_default(),
-            v6: rows.next().unwrap_or_default(),
-        })
+                .collect()
+        };
+        Ok(DnsStatus { v4: read("Tcpip"), v6: read("Tcpip6") })
     }
 
     fn apply(&self, adapter: &str, config: &DnsConfig) -> Result<()> {
-        let servers: Vec<String> = config.servers.iter().map(|ip| format!("'{ip}'")).collect();
-        powershell(&format!(
-            "Set-DnsClientServerAddress -InterfaceAlias {} -ServerAddresses @({}); Clear-DnsClientCache",
-            quote(adapter),
-            servers.join(",")
-        ))?;
-        Ok(())
+        require_admin()?;
+        let name = format!("name={adapter}");
+        for (i, ip) in config.servers.iter().enumerate() {
+            let family = if ip.is_ipv4() { "ipv4" } else { "ipv6" };
+            let address = format!("address={ip}");
+            let mut args = vec!["interface", family];
+            if i == 0 {
+                args.extend(["set", "dnsservers", &name, "source=static", &address]);
+            } else {
+                args.extend(["add", "dnsservers", &name, &address, "index=2"]);
+            }
+            // Skipping validation avoids a multi-second probe of the server.
+            args.push("validate=no");
+            run("netsh", &args)?;
+        }
+        run("ipconfig", &["/flushdns"])
     }
 
     fn clear(&self, adapter: &str) -> Result<()> {
-        powershell(&format!(
-            "Set-DnsClientServerAddress -InterfaceAlias {} -ResetServerAddresses; Clear-DnsClientCache",
-            quote(adapter)
-        ))?;
-        Ok(())
+        require_admin()?;
+        let name = format!("name={adapter}");
+        let reset = |family| {
+            run("netsh", &["interface", family, "set", "dnsservers", &name, "source=dhcp"])
+        };
+        let (v4, v6) = (reset("ipv4"), reset("ipv6"));
+        v4.and(v6)?;
+        run("ipconfig", &["/flushdns"])
     }
 }
