@@ -12,17 +12,29 @@ pub struct DnsApp {
     state: AppState,
     backend: Arc<dyn DnsBackend>,
     pending: Option<mpsc::Receiver<Outcome>>,
+    update_check: mpsc::Receiver<Option<crate::update::Ready>>,
 }
 
 impl DnsApp {
     pub fn new(ctx: egui::Context, backend: Arc<dyn DnsBackend>) -> Self {
-        let mut app = Self { state: AppState::default(), backend, pending: None };
+        let mut app = Self { state: AppState::default(), backend, pending: None, update_check: crate::update::start(ctx.clone()) };
         app.dispatch(&ctx, Action::Refresh);
         app
     }
 
     fn dispatch(&mut self, ctx: &egui::Context, action: Action) {
         let job = match action {
+            Action::InstallUpdate => {
+                let Some(update) = &self.state.update else { return };
+                match update.install() {
+                    Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                    Err(e) => {
+                        let message = format!("Could not start the update: {e}");
+                        self.state.notice = Some(Notice::Error(message));
+                    }
+                }
+                return;
+            }
             Action::Paste(field) => {
                 let text = arboard::Clipboard::new().and_then(|mut c| c.get_text());
                 return self.state.paste(field, &text.unwrap_or_default());
@@ -45,6 +57,9 @@ impl DnsApp {
     }
 
     fn poll(&mut self) {
+        if let Ok(Some(ready)) = self.update_check.try_recv() {
+            self.state.update = Some(ready);
+        }
         let Some(rx) = &self.pending else { return };
         match rx.try_recv() {
             Ok(outcome) => self.state.absorb(outcome),

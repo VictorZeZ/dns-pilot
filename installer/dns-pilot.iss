@@ -37,7 +37,18 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 ; The checkbox on the last page. The installer is already elevated, so no second prompt.
 Filename: "{app}\{#AppExe}"; Description: "Run {#AppName}"; Flags: nowait postinstall skipifsilent runascurrentuser
 
+; After a self-update (silent), reopen the app.
+Filename: "{app}\{#AppExe}"; Flags: nowait runascurrentuser; Check: RelaunchRequested
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\updates"
+
 [Code]
+function RelaunchRequested: Boolean;
+begin
+  Result := ExpandConstant('{param:relaunch|0}') = '1';
+end;
+
 const
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppGuid}_is1';
 

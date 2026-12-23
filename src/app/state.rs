@@ -5,6 +5,7 @@ pub enum Action {
     Refresh,
     Apply,
     Clear,
+    InstallUpdate,
     /// Paste the clipboard into the preferred (0) or alternate (1) field.
     Paste(usize),
 }
@@ -23,6 +24,7 @@ pub struct AppState {
     pub status: DnsStatus,
     pub notice: Option<Notice>,
     pub busy: bool,
+    pub update: Option<crate::update::Ready>,
     pub current: Option<String>,
     /// Field index and message of a rejected paste.
     pub paste_error: Option<(usize, String)>,
@@ -39,6 +41,7 @@ impl Default for AppState {
             status: DnsStatus::default(),
             notice: None,
             busy: false,
+            update: None,
             current: None,
             paste_error: None,
             show_logs: false,

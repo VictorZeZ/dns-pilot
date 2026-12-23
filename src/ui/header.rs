@@ -1,9 +1,9 @@
 use super::{theme, widgets};
-use crate::app::AppState;
+use crate::app::{Action, AppState};
 use eframe::egui::{self, Align, Image, Layout, Rounding, Sense, Ui, ViewportCommand, include_image};
 
 /// Custom title bar that replaces the Windows one.
-pub fn show(ui: &mut Ui, state: &mut AppState) {
+pub fn show(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
     let ctx = ui.ctx().clone();
     let top = Rounding { nw: 13.0, ne: 13.0, sw: 0.0, se: 0.0 };
     let frame = egui::Frame::none().fill(theme::SURFACE).rounding(top).inner_margin(egui::Margin::symmetric(12.0, 8.0));
@@ -31,6 +31,17 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
                 let minimize = include_image!("../../assets/minimize.svg");
                 if widgets::icon_button(ui, minimize, "Minimize", theme::FIELD, 0.0) {
                     ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+                }
+                if let Some(update) = &state.update {
+                    let hint = format!("Install version {} and restart", update.version);
+                    let ready = !state.busy;
+                    ui.scope(|ui| {
+                        if widgets::button(ui, "Update", theme::ACCENT, 76.0, ready) {
+                            *action = Some(Action::InstallUpdate);
+                        }
+                    })
+                    .response
+                    .on_hover_text(hint);
                 }
                 let logs = include_image!("../../assets/logs.svg");
                 let label = if state.show_logs { "Back to DNS" } else { "Activity log" };

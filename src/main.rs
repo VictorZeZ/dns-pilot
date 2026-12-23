@@ -7,6 +7,7 @@ mod error;
 mod journal;
 mod platform;
 mod ui;
+mod update;
 
 fn main() -> eframe::Result {
     // An elevated copy takes over if the user accepts the UAC prompt.

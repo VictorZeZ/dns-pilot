@@ -20,7 +20,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) -> Option<Action> {
         .outer_margin(12.0_f32)
         .inner_margin(1.0_f32);
     egui::CentralPanel::default().frame(window).show(ctx, |ui| {
-        header::show(ui, state);
+        header::show(ui, state, &mut action);
         let body = ui.available_rect_before_wrap();
         ui.allocate_rect(body, egui::Sense::hover());
         let t = ui.ctx().animate_bool_with_time(ui.id().with("page"), state.show_logs, theme::PAGE);
@@ -52,6 +52,10 @@ fn page(ui: &mut Ui, body: egui::Rect, x: f32, id: &str, content: impl FnOnce(&m
 fn logs(ui: &mut Ui) {
     let lines = journal::lines();
     ui.label(RichText::new("Activity log").size(20.0).strong().color(theme::TEXT));
+    ui.label(RichText::new(concat!("Version ", env!("CARGO_PKG_VERSION"))).color(theme::MUTED));
+    if let Some(repo) = crate::update::REPOSITORY {
+        ui.hyperlink_to("Download from GitHub", format!("https://github.com/{repo}/releases/latest"));
+    }
     ui.horizontal(|ui| {
         if widgets::button(ui, "Copy", theme::SURFACE, 90.0, !lines.is_empty()) {
             ui.output_mut(|o| o.copied_text = lines.join("\n"));

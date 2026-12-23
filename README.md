@@ -38,6 +38,9 @@ To support another OS, implement `DnsBackend` and return it from `platform::back
 Download the latest `DNSPilot-Setup-x.y.z.exe` from the Releases page and run it.
 An existing installation is removed and replaced automatically.
 
+The app checks for a newer release on start, downloads and verifies it, then shows an
+**Update** button in the header. One click installs it and reopens the app.
+
 ## Releases
 Every push to `main` or `master` runs the tests, builds the installer and publishes a release.
 The version is `major.minor` from `Cargo.toml` followed by the build number.
