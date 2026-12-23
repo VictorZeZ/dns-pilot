@@ -1,0 +1,22 @@
+use crate::domain::{DnsConfig, DnsStatus};
+use crate::error::Result;
+use std::sync::Arc;
+
+#[cfg(not(windows))]
+mod unsupported;
+#[cfg(windows)]
+mod windows;
+
+pub trait DnsBackend: Send + Sync {
+    fn adapters(&self) -> Result<Vec<String>>;
+    fn status(&self, adapter: &str) -> Result<DnsStatus>;
+    fn apply(&self, adapter: &str, config: &DnsConfig) -> Result<()>;
+    fn clear(&self, adapter: &str) -> Result<()>;
+}
+
+pub fn backend() -> Arc<dyn DnsBackend> {
+    #[cfg(windows)]
+    return Arc::new(windows::WindowsDns);
+    #[cfg(not(windows))]
+    return Arc::new(unsupported::Unsupported);
+}

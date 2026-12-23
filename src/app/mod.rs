@@ -1,0 +1,64 @@
+mod state;
+mod worker;
+
+pub use state::{Action, AppState, Notice};
+
+use crate::platform::DnsBackend;
+use eframe::egui;
+use std::sync::{mpsc, Arc};
+use worker::{Job, Outcome};
+
+pub struct DnsApp {
+    state: AppState,
+    backend: Arc<dyn DnsBackend>,
+    pending: Option<mpsc::Receiver<Outcome>>,
+}
+
+impl DnsApp {
+    pub fn new(ctx: egui::Context, backend: Arc<dyn DnsBackend>) -> Self {
+        let mut app = Self { state: AppState::default(), backend, pending: None };
+        app.dispatch(&ctx, Action::Refresh);
+        app
+    }
+
+    fn dispatch(&mut self, ctx: &egui::Context, action: Action) {
+        let job = match action {
+            Action::Refresh => Job::Refresh,
+            Action::Apply => match self.state.config() {
+                Ok(config) => Job::Apply(config),
+                Err(e) => return self.state.notice = Some(Notice::Error(e)),
+            },
+            Action::Clear => Job::Clear,
+        };
+        self.state.busy = true;
+        self.state.notice = None;
+        self.pending = Some(worker::spawn(
+            ctx.clone(),
+            self.backend.clone(),
+            self.state.selected.clone(),
+            job,
+        ));
+    }
+
+    fn poll(&mut self) {
+        let Some(rx) = &self.pending else { return };
+        match rx.try_recv() {
+            Ok(outcome) => self.state.absorb(outcome),
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.state.notice = Some(Notice::Error("The background task stopped.".into()));
+            }
+        }
+        self.state.busy = false;
+        self.pending = None;
+    }
+}
+
+impl eframe::App for DnsApp {
+    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.poll();
+        if let Some(action) = crate::ui::show(ctx, &mut self.state) {
+            self.dispatch(ctx, action);
+        }
+    }
+}
