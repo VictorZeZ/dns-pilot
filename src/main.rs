@@ -25,6 +25,8 @@ fn main() -> eframe::Result {
                 height: 256,
             }),
         centered: true,
+        // Waiting for vsync can make dragging a transparent window feel heavy.
+        vsync: false,
         ..Default::default()
     };
     journal::add("DNS Pilot started");

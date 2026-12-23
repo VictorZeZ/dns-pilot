@@ -5,6 +5,8 @@ pub enum Action {
     Refresh,
     Apply,
     Clear,
+    /// Paste the clipboard into the preferred (0) or alternate (1) field.
+    Paste(usize),
 }
 
 pub enum Notice {
@@ -21,6 +23,9 @@ pub struct AppState {
     pub status: DnsStatus,
     pub notice: Option<Notice>,
     pub busy: bool,
+    pub current: Option<String>,
+    /// Field index and message of a rejected paste.
+    pub paste_error: Option<(usize, String)>,
     pub show_logs: bool,
 }
 
@@ -34,6 +39,8 @@ impl Default for AppState {
             status: DnsStatus::default(),
             notice: None,
             busy: false,
+            current: None,
+            paste_error: None,
             show_logs: false,
         }
     }
@@ -45,10 +52,23 @@ impl AppState {
         DnsConfig::parse(self.family, primary, secondary)
     }
 
+    /// Fills a field only if the text is an address of the selected family.
+    pub(super) fn paste(&mut self, field: usize, text: &str) {
+        let text = text.trim();
+        if DnsConfig::parse(self.family, text, "").is_ok() {
+            self.inputs[self.family as usize][field] = text.to_owned();
+            self.paste_error = None;
+        } else {
+            let message = format!("Can’t paste: the clipboard is not an {} address.", self.family.label());
+            self.paste_error = Some((field, message));
+        }
+    }
+
     pub(super) fn absorb(&mut self, outcome: Outcome) {
         self.adapters = outcome.adapters;
         self.selected = outcome.selected;
         self.status = outcome.status;
+        self.current = outcome.current;
         match &outcome.result {
             Err(e) => crate::journal::add(format!("Error: {e}")),
             Ok(Some(message)) => crate::journal::add(message),

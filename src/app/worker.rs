@@ -13,6 +13,7 @@ pub enum Job {
 pub struct Outcome {
     pub adapters: Vec<String>,
     pub selected: Option<String>,
+    pub current: Option<String>,
     pub status: DnsStatus,
     pub result: Result<Option<&'static str>>,
 }
@@ -44,8 +45,10 @@ fn run(backend: &dyn DnsBackend, selected: Option<String>, job: Job) -> Outcome 
         result = Err(e);
         Vec::new()
     });
+    let current = backend.current_adapter();
     let selected = selected
         .filter(|a| adapters.contains(a))
+        .or_else(|| current.clone())
         .or_else(|| adapters.first().cloned());
     let status = match &selected {
         Some(a) => backend.status(a).unwrap_or_else(|e| {
@@ -55,5 +58,5 @@ fn run(backend: &dyn DnsBackend, selected: Option<String>, job: Job) -> Outcome 
         None => DnsStatus::default(),
     };
 
-    Outcome { adapters, selected, status, result }
+    Outcome { adapters, selected, current, status, result }
 }

@@ -10,7 +10,9 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
     frame.show(ui, |ui| {
         let bar = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 36.0));
         // Registered first, so the window buttons on top still receive clicks.
-        if ui.interact(bar, ui.id().with("drag"), Sense::click_and_drag()).drag_started() {
+        if ui.interact(bar, ui.id().with("drag"), Sense::click_and_drag()).is_pointer_button_down_on()
+            && ui.input(|i| i.pointer.primary_pressed())
+        {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
         ui.horizontal(|ui| {

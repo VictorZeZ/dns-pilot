@@ -1,13 +1,35 @@
 # DNS Pilot
 
-    cargo run               # development (use an Administrator terminal to apply DNS)
-    cargo build --release   # target/release/dns-pilot.exe (asks for admin itself)
-    cargo test
+A small, clean DNS changer written in Rust with [egui](https://github.com/emilk/egui). Windows only for now.
 
-## Layout
-- `domain/`   pure types and validation (no OS, no UI)
-- `platform/` `DnsBackend` trait, one implementation per OS
-- `app/`      state, actions, background worker
-- `ui/`       theme, widgets, screen
+## Features
+- Set IPv4 or IPv6 DNS servers (preferred and alternate) per network adapter
+- Marks the adapter currently used for internet access
+- One-click paste with address validation
+- Reset an adapter back to automatic DNS
+- Settings stay after the app is closed
+- Built-in activity log
 
-To add an OS: implement `DnsBackend` in `platform/` and return it from `platform::backend()`.
+## Requirements
+- Windows 10 or 11
+- Administrator permission (the app asks for it on start)
+- To build: Rust 1.85+ with the MSVC toolchain and Windows SDK
+
+## Build
+```sh
+cargo run                # development
+cargo test               # tests
+cargo build --release    # target/release/dns-pilot.exe
+```
+
+## Project structure
+| Path | Responsibility |
+|---|---|
+| `src/domain` | Types and validation, no OS or UI code |
+| `src/platform` | `DnsBackend` trait and OS implementations |
+| `src/app` | State, actions and background worker |
+| `src/ui` | Theme, widgets and screens |
+| `src/journal.rs` | In-memory activity log |
+| `assets` | Icons |
+
+To support another OS, implement `DnsBackend` and return it from `platform::backend()`.

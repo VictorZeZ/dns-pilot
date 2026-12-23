@@ -9,6 +9,10 @@ mod windows;
 
 pub trait DnsBackend: Send + Sync {
     fn adapters(&self) -> Result<Vec<String>>;
+    /// The adapter that carries internet traffic right now.
+    fn current_adapter(&self) -> Option<String> {
+        None
+    }
     fn status(&self, adapter: &str) -> Result<DnsStatus>;
     fn apply(&self, adapter: &str, config: &DnsConfig) -> Result<()>;
     fn clear(&self, adapter: &str) -> Result<()>;

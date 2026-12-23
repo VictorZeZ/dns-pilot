@@ -23,6 +23,10 @@ impl DnsApp {
 
     fn dispatch(&mut self, ctx: &egui::Context, action: Action) {
         let job = match action {
+            Action::Paste(field) => {
+                let text = arboard::Clipboard::new().and_then(|mut c| c.get_text());
+                return self.state.paste(field, &text.unwrap_or_default());
+            }
             Action::Refresh => Job::Refresh,
             Action::Apply => match self.state.config() {
                 Ok(config) => Job::Apply(config),

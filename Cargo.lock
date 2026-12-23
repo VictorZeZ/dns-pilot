@@ -791,6 +791,7 @@ dependencies = [
 name = "dns-pilot"
 version = "0.1.0"
 dependencies = [
+ "arboard",
  "eframe",
  "egui_extras",
  "ipconfig",

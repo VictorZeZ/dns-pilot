@@ -88,7 +88,7 @@ fn adapter(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
             }
         });
     });
-    if let Some(name) = widgets::dropdown(ui, &state.adapters, state.selected.as_deref()) {
+    if let Some(name) = widgets::dropdown(ui, &state.adapters, state.selected.as_deref(), state.current.as_deref()) {
         if !state.busy {
             state.selected = Some(name);
             *action = Some(Action::Refresh);
@@ -116,12 +116,24 @@ fn editor(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
     if let Some(i) = widgets::segmented(ui, labels, state.family as usize) {
         state.family = families[i];
         state.notice = None;
+        state.paste_error = None;
     }
 
     let (first, second) = state.family.example();
-    let [primary, secondary] = &mut state.inputs[state.family as usize];
-    widgets::field(ui, "Preferred DNS", primary, first);
-    widgets::field(ui, "Alternate DNS (optional)", secondary, second);
+    let labels = ["Preferred DNS", "Alternate DNS (optional)"];
+    for (i, (label, hint)) in labels.into_iter().zip([first, second]).enumerate() {
+        let value = &mut state.inputs[state.family as usize][i];
+        let (paste, changed) = widgets::field(ui, label, value, hint);
+        if paste {
+            *action = Some(Action::Paste(i));
+        }
+        if changed {
+            state.paste_error = None;
+        }
+        if let Some((_, message)) = state.paste_error.as_ref().filter(|(field, _)| *field == i) {
+            ui.label(RichText::new(message).color(theme::DANGER));
+        }
+    }
 
     let validation = state.config();
     let typed = state.inputs[state.family as usize].iter().any(|s| !s.is_empty());

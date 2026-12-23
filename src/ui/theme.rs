@@ -10,6 +10,8 @@ pub const SUCCESS: Color32 = Color32::from_rgb(82, 196, 140);
 pub const DANGER: Color32 = Color32::from_rgb(215, 82, 94);
 
 /// Transition durations in seconds: hover feels instant, movement stays visible.
+pub const RADIUS: f32 = 10.0;
+pub const CARD_RADIUS: f32 = 14.0;
 pub const HOVER: f32 = 0.06;
 pub const ANIM: f32 = 0.12;
 pub const PAGE: f32 = 0.2;
@@ -25,6 +27,13 @@ pub fn apply(ctx: &egui::Context) {
     visuals.panel_fill = BG;
     visuals.selection.bg_fill = ACCENT;
     visuals.selection.stroke = Stroke::new(1.5_f32, TEXT);
+    // Tooltips, scrollbars and text selection follow the same corners.
+    let w = &mut visuals.widgets;
+    for state in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+        state.rounding = egui::Rounding::same(RADIUS);
+    }
+    visuals.window_rounding = egui::Rounding::same(RADIUS);
+    visuals.menu_rounding = egui::Rounding::same(RADIUS);
     ctx.set_visuals(visuals);
     ctx.style_mut(|style| {
         style.spacing.item_spacing = egui::vec2(8.0, 8.0);

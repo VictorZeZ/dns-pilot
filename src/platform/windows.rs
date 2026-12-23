@@ -2,6 +2,7 @@ use super::DnsBackend;
 use crate::domain::{DnsConfig, DnsStatus};
 use crate::error::{Error, Result};
 use ipconfig::{Adapter, IfType, OperStatus};
+use std::net::{IpAddr, UdpSocket};
 use std::os::windows::{ffi::OsStrExt, process::CommandExt};
 use std::process::Command;
 use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
@@ -71,6 +72,20 @@ fn active_adapters() -> Result<Vec<Adapter>> {
 impl DnsBackend for WindowsDns {
     fn adapters(&self) -> Result<Vec<String>> {
         Ok(active_adapters()?.iter().map(|a| a.friendly_name().to_owned()).collect())
+    }
+
+    fn current_adapter(&self) -> Option<String> {
+        // Connecting a UDP socket sends nothing; it only asks Windows for the route.
+        let route = |bind: &str, target: &str| -> Option<IpAddr> {
+            let socket = UdpSocket::bind(bind).ok()?;
+            socket.connect(target).ok()?;
+            Some(socket.local_addr().ok()?.ip())
+        };
+        let ip = route("0.0.0.0:0", "1.1.1.1:53")
+            .or_else(|| route("[::]:0", "[2606:4700:4700::1111]:53"))?;
+        let list = active_adapters().ok()?;
+        let found = list.iter().find(|a| a.ip_addresses().contains(&ip))?;
+        Some(found.friendly_name().to_owned())
     }
 
     fn status(&self, adapter: &str) -> Result<DnsStatus> {
