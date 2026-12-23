@@ -1,0 +1,47 @@
+name: Release
+
+on:
+  push:
+    branches: [main, master]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      # Version = major.minor from Cargo.toml + the build number.
+      - name: Set version
+        shell: pwsh
+        run: |
+          $toml = Get-Content Cargo.toml -Raw
+          if ($toml -notmatch '(?m)^version = "(\d+)\.(\d+)\.\d+"') { throw "No version in Cargo.toml" }
+          $version = "$($Matches[1]).$($Matches[2]).$env:GITHUB_RUN_NUMBER"
+          $toml -replace '(?m)^version = "[^"]+"', "version = `"$version`"" | Set-Content Cargo.toml -NoNewline
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Test
+        run: cargo test
+
+      - name: Build
+        run: cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DAppVersion=$env:VERSION" installer\dns-pilot.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$env:VERSION" "dist\DNSPilot-Setup-$env:VERSION.exe" --target $env:GITHUB_SHA --title "DNS Pilot $env:VERSION" --generate-notes

@@ -33,3 +33,11 @@ cargo build --release    # target/release/dns-pilot.exe
 | `assets` | Icons |
 
 To support another OS, implement `DnsBackend` and return it from `platform::backend()`.
+
+## Install and update
+Download the latest `DNSPilot-Setup-x.y.z.exe` from the Releases page and run it.
+An existing installation is removed and replaced automatically.
+
+## Releases
+Every push to `main` or `master` runs the tests, builds the installer and publishes a release.
+The version is `major.minor` from `Cargo.toml` followed by the build number.
