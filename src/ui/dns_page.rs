@@ -65,7 +65,10 @@ fn adapter(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
 
 fn editor(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
     let families = [IpFamily::V4, IpFamily::V6];
-    let segments = families.map(|f| widgets::Segment::new(f.label()));
+    let segments = families.map(|f| widgets::Segment {
+        locked: f == state.family,
+        ..widgets::Segment::new(f.label())
+    });
     if let Some(i) = widgets::segmented(ui, &segments, state.family as usize) {
         state.family = families[i];
         state.notice = None;

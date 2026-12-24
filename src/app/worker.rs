@@ -1,5 +1,5 @@
-use crate::domain::{DnsConfig, DnsStatus};
-use crate::error::Result;
+use crate::domain::{DnsConfig, DnsStatus, IpFamily, Link};
+use crate::error::{Error, Result};
 use crate::platform::DnsBackend;
 use eframe::egui;
 use std::sync::{Arc, mpsc};
@@ -9,6 +9,9 @@ pub enum Job {
     /// One entry per IP family to set.
     Apply(Vec<DnsConfig>),
     Clear,
+    /// Like `Apply`, but on the physical adapter the scanner tests.
+    ApplyDirect(Vec<DnsConfig>),
+    ResetDirect(Vec<IpFamily>),
 }
 
 pub struct Outcome {
@@ -16,6 +19,7 @@ pub struct Outcome {
     pub selected: Option<String>,
     pub current: Option<String>,
     pub status: DnsStatus,
+    pub link: Option<Link>,
     pub result: Result<Option<&'static str>>,
 }
 
@@ -35,15 +39,43 @@ pub fn spawn(
     rx
 }
 
-fn run(backend: &dyn DnsBackend, selected: Option<String>, job: Job) -> Outcome {
-    let mut result = match (&job, &selected) {
-        (Job::Apply(configs), Some(a)) => configs
-            .iter()
-            .try_for_each(|config| backend.apply(a, config))
-            .map(|_| Some("DNS applied.")),
-        (Job::Clear, Some(a)) => backend.clear(a).map(|_| Some("DNS cleared.")),
+fn apply(backend: &dyn DnsBackend, adapter: &str, configs: &[DnsConfig]) -> Result<()> {
+    configs
+        .iter()
+        .try_for_each(|config| backend.apply(adapter, config))
+}
+
+/// Looked up at the moment of writing, so it is never a stale adapter.
+fn direct_adapter(backend: &dyn DnsBackend) -> Result<String> {
+    let link = backend.direct_link();
+    link.map(|l| l.name)
+        .ok_or_else(|| Error::Command("No internet connection found.".into()))
+}
+
+fn perform(
+    backend: &dyn DnsBackend,
+    selected: Option<&str>,
+    job: &Job,
+) -> Result<Option<&'static str>> {
+    const APPLIED: Option<&str> = Some("DNS applied.");
+    const CLEARED: Option<&str> = Some("DNS cleared.");
+    match (job, selected) {
+        (Job::Apply(configs), Some(a)) => apply(backend, a, configs).map(|_| APPLIED),
+        (Job::Clear, Some(a)) => backend
+            .clear(a, &[IpFamily::V4, IpFamily::V6])
+            .map(|_| CLEARED),
+        (Job::ApplyDirect(configs), _) => {
+            apply(backend, &direct_adapter(backend)?, configs).map(|_| APPLIED)
+        }
+        (Job::ResetDirect(families), _) => backend
+            .clear(&direct_adapter(backend)?, families)
+            .map(|_| CLEARED),
         _ => Ok(None),
-    };
+    }
+}
+
+fn run(backend: &dyn DnsBackend, selected: Option<String>, job: Job) -> Outcome {
+    let mut result = perform(backend, selected.as_deref(), &job);
 
     let adapters = backend.adapters().unwrap_or_else(|e| {
         result = Err(e);
@@ -67,6 +99,7 @@ fn run(backend: &dyn DnsBackend, selected: Option<String>, job: Job) -> Outcome 
         selected,
         current,
         status,
+        link: backend.direct_link(),
         result,
     }
 }

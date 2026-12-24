@@ -1,7 +1,9 @@
 //! Probes many DNS servers at once, off the UI thread.
-use crate::domain::{Depth, PARALLEL, Stats, dns_query, is_dns_answer};
+use crate::domain::{Depth, Link, PARALLEL, Stats, dns_query, is_dns_answer};
+use crate::platform::{self, DnsBackend};
 use eframe::egui;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
+use std::collections::HashSet;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
@@ -11,9 +13,14 @@ const PAUSE: Duration = Duration::from_millis(100);
 /// A server silent this many times in a row from the start is given up on.
 const GIVE_UP_AFTER: usize = 3;
 
+pub enum Event {
+    Started { link: Option<Link>, total: usize },
+    Result(IpAddr, Stats),
+}
+
 /// A running scan. Dropping it stops the workers.
 pub struct Scan {
-    pub results: mpsc::Receiver<(IpAddr, Stats)>,
+    pub events: mpsc::Receiver<Event>,
     stop: Arc<AtomicBool>,
 }
 
@@ -23,18 +30,37 @@ impl Drop for Scan {
     }
 }
 
-pub fn start(ctx: egui::Context, targets: Vec<IpAddr>, depth: Depth) -> Scan {
-    let (tx, results) = mpsc::channel();
+/// Tests the listed addresses plus whatever the connection uses right now.
+pub fn start(
+    ctx: egui::Context,
+    backend: Arc<dyn DnsBackend>,
+    mut targets: Vec<IpAddr>,
+    depth: Depth,
+) -> Scan {
+    let (tx, events) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     let shared = stop.clone();
     std::thread::spawn(move || {
+        let link = backend.direct_link();
+        if let Some(link) = &link {
+            let manual = link.manual.v4.iter().chain(&link.manual.v6);
+            targets.extend(manual.filter_map(|s| s.parse::<IpAddr>().ok()));
+            targets.extend(&link.automatic);
+        }
+        let mut seen = HashSet::new();
+        targets.retain(|ip| seen.insert(*ip));
+        let index = link.as_ref().map(|l| l.index);
+        let total = targets.len();
+        // A send error only means the window has already closed.
+        let _ = tx.send(Event::Started { link, total });
         let next = AtomicUsize::new(0);
         std::thread::scope(|scope| {
             for _ in 0..PARALLEL.min(targets.len()) {
                 scope.spawn(|| {
                     while let Some(ip) = targets.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        let stats = probe(*ip, depth, &shared);
-                        if shared.load(Ordering::Relaxed) || tx.send((*ip, stats)).is_err() {
+                        let stats = probe(*ip, index, depth, &shared);
+                        let stopped = shared.load(Ordering::Relaxed);
+                        if stopped || tx.send(Event::Result(*ip, stats)).is_err() {
                             break;
                         }
                         ctx.request_repaint();
@@ -46,17 +72,27 @@ pub fn start(ctx: egui::Context, targets: Vec<IpAddr>, depth: Depth) -> Scan {
         drop(tx);
         ctx.request_repaint();
     });
-    Scan { results, stop }
+    Scan { events, stop }
 }
 
-fn connect(ip: IpAddr) -> std::io::Result<UdpSocket> {
+fn connect(ip: IpAddr, index: Option<u32>) -> std::io::Result<UdpSocket> {
     let any: IpAddr = if ip.is_ipv4() {
         Ipv4Addr::UNSPECIFIED.into()
     } else {
         Ipv6Addr::UNSPECIFIED.into()
     };
     let socket = UdpSocket::bind(SocketAddr::new(any, 0))?;
-    socket.connect(SocketAddr::new(ip, DNS_PORT))?;
+    if let Some(index) = index {
+        platform::use_interface(&socket, index, ip.is_ipv6())?;
+    }
+    let target = match ip {
+        // A router's link-local address is meaningless without its interface.
+        IpAddr::V6(v6) if v6.is_unicast_link_local() => {
+            SocketAddrV6::new(v6, DNS_PORT, 0, index.unwrap_or(0)).into()
+        }
+        _ => SocketAddr::new(ip, DNS_PORT),
+    };
+    socket.connect(target)?;
     Ok(socket)
 }
 
@@ -78,9 +114,9 @@ fn ask(socket: &UdpSocket, id: u16, sample: u32, timeout: Duration) -> Option<f3
     }
 }
 
-fn probe(ip: IpAddr, depth: Depth, stop: &AtomicBool) -> Stats {
+fn probe(ip: IpAddr, index: Option<u32>, depth: Depth, stop: &AtomicBool) -> Stats {
     // No route (for example no IPv6) counts as every probe lost.
-    let Ok(socket) = connect(ip) else {
+    let Ok(socket) = connect(ip, index) else {
         return Stats::from_samples(&vec![None; depth.samples() as usize]);
     };
     let mut samples = Vec::new();

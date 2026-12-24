@@ -1,10 +1,17 @@
 use super::DnsBackend;
-use crate::domain::{DnsConfig, DnsStatus};
+use crate::domain::{DnsConfig, DnsStatus, IpFamily, Link};
 use crate::error::{Error, Result};
 use ipconfig::{Adapter, IfType, OperStatus};
 use std::net::{IpAddr, UdpSocket};
+use std::os::windows::io::AsRawSocket;
 use std::os::windows::{ffi::OsStrExt, process::CommandExt};
 use std::process::Command;
+use windows_sys::Win32::NetworkManagement::IpHelper::{
+    ConvertInterfaceAliasToLuid, GetIfEntry2, MIB_IF_ROW2,
+};
+use windows_sys::Win32::Networking::WinSock::{
+    IP_UNICAST_IF, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF, SOCKET, setsockopt,
+};
 use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use winreg::{RegKey, enums::HKEY_LOCAL_MACHINE};
@@ -78,6 +85,84 @@ fn active_adapters() -> Result<Vec<Adapter>> {
     Ok(list)
 }
 
+/// The interface index, if Windows says the adapter is real hardware. TAP and
+/// TUN adapters used by VPNs are not.
+fn hardware_index(alias: &str) -> Option<u32> {
+    let alias: Vec<u16> = alias.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: MIB_IF_ROW2 is plain data for which all zeroes is valid.
+    let mut row: MIB_IF_ROW2 = unsafe { std::mem::zeroed() };
+    // SAFETY: the alias is NUL-terminated and both outputs are valid for writes.
+    let found = unsafe {
+        ConvertInterfaceAliasToLuid(alias.as_ptr(), &mut row.InterfaceLuid) == 0
+            && GetIfEntry2(&mut row) == 0
+    };
+    // The lowest flag bit is HardwareInterface.
+    let hardware = row.InterfaceAndOperStatusFlags._bitfield & 1 != 0;
+    (found && hardware).then_some(row.InterfaceIndex)
+}
+
+pub fn use_interface(socket: &UdpSocket, index: u32, ipv6: bool) -> std::io::Result<()> {
+    // Windows expects network byte order for IPv4 only.
+    let (level, option, value) = if ipv6 {
+        (IPPROTO_IPV6, IPV6_UNICAST_IF, index)
+    } else {
+        (IPPROTO_IP, IP_UNICAST_IF, index.to_be())
+    };
+    // SAFETY: the socket is open and `value` is valid for the length passed.
+    let code = unsafe {
+        setsockopt(
+            socket.as_raw_socket() as SOCKET,
+            level,
+            option,
+            (&raw const value).cast(),
+            size_of::<u32>() as i32,
+        )
+    };
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// One string value of an adapter's TCP/IP settings, split into addresses.
+fn registry_list(service: &str, adapter_id: &str, value: &str) -> Vec<String> {
+    let path =
+        format!(r"SYSTEM\CurrentControlSet\Services\{service}\Parameters\Interfaces\{adapter_id}");
+    RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey(path)
+        .and_then(|key| key.get_value::<String, _>(value))
+        .unwrap_or_default()
+        .split([',', ' '])
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The registry NameServer value holds only manual entries, never DHCP ones.
+fn manual_dns(adapter: &Adapter) -> DnsStatus {
+    let read = |service| registry_list(service, adapter.adapter_name(), "NameServer");
+    DnsStatus {
+        v4: read("Tcpip"),
+        v6: read("Tcpip6"),
+    }
+}
+
+/// What the adapter would use with nothing set by hand.
+fn automatic_dns(adapter: &Adapter, manual: &DnsStatus) -> Vec<IpAddr> {
+    let mut servers: Vec<IpAddr> = registry_list("Tcpip", adapter.adapter_name(), "DhcpNameServer")
+        .iter()
+        .filter_map(|s| s.parse().ok())
+        .collect();
+    let need_v4 = servers.is_empty() && manual.v4.is_empty();
+    servers.extend(adapter.dns_servers().iter().filter(|ip| match ip {
+        IpAddr::V4(_) => need_v4,
+        // fec0::/10 are placeholders Windows lists when it has no IPv6 server.
+        IpAddr::V6(v6) => manual.v6.is_empty() && v6.segments()[0] & 0xffc0 != 0xfec0,
+    }));
+    servers
+}
+
 impl DnsBackend for WindowsDns {
     fn adapters(&self) -> Result<Vec<String>> {
         Ok(active_adapters()?
@@ -102,27 +187,32 @@ impl DnsBackend for WindowsDns {
 
     fn status(&self, adapter: &str) -> Result<DnsStatus> {
         let list = active_adapters()?;
-        let Some(found) = list.iter().find(|a| a.friendly_name() == adapter) else {
-            return Ok(DnsStatus::default());
-        };
-        // The registry NameServer value holds only manual entries, never DHCP ones.
-        let read = |service: &str| -> Vec<String> {
-            let path = format!(
-                r"SYSTEM\CurrentControlSet\Services\{service}\Parameters\Interfaces\{}",
-                found.adapter_name()
-            );
-            RegKey::predef(HKEY_LOCAL_MACHINE)
-                .open_subkey(path)
-                .and_then(|key| key.get_value::<String, _>("NameServer"))
-                .unwrap_or_default()
-                .split([',', ' '])
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .collect()
-        };
-        Ok(DnsStatus {
-            v4: read("Tcpip"),
-            v6: read("Tcpip6"),
+        let found = list.iter().find(|a| a.friendly_name() == adapter);
+        Ok(found.map(manual_dns).unwrap_or_default())
+    }
+
+    fn direct_link(&self) -> Option<Link> {
+        let list = active_adapters().ok()?;
+        let routed = self.current_adapter();
+        let is_routed = |a: &Adapter| routed.as_deref() == Some(a.friendly_name());
+        let physical = list
+            .iter()
+            .filter(|a| !a.gateways().is_empty())
+            .filter_map(|a| Some((a, hardware_index(a.friendly_name())?)))
+            // The routed adapter if it is physical, else the preferred one.
+            .min_by_key(|(a, _)| (!is_routed(a), a.ipv4_metric()));
+        // Virtual machines and PPPoE have no physical adapter with a gateway.
+        let (adapter, index) = physical.or_else(|| {
+            let a = list.iter().find(|a| is_routed(a))?;
+            Some((a, a.ipv6_if_index()))
+        })?;
+        let manual = manual_dns(adapter);
+        Some(Link {
+            name: adapter.friendly_name().to_owned(),
+            index,
+            automatic: automatic_dns(adapter, &manual),
+            manual,
+            behind_vpn: routed.is_some() && !is_routed(adapter),
         })
     }
 
@@ -145,24 +235,27 @@ impl DnsBackend for WindowsDns {
         run("ipconfig", &["/flushdns"])
     }
 
-    fn clear(&self, adapter: &str) -> Result<()> {
+    fn clear(&self, adapter: &str, families: &[IpFamily]) -> Result<()> {
         require_admin()?;
         let name = format!("name={adapter}");
-        let reset = |family| {
-            run(
-                "netsh",
-                &[
-                    "interface",
-                    family,
-                    "set",
-                    "dnsservers",
-                    &name,
-                    "source=dhcp",
-                ],
-            )
-        };
-        let (v4, v6) = (reset("ipv4"), reset("ipv6"));
-        v4.and(v6)?;
+        let mut result = Ok(());
+        // Every family is attempted even if an earlier one fails.
+        for family in families {
+            let family = match family {
+                IpFamily::V4 => "ipv4",
+                IpFamily::V6 => "ipv6",
+            };
+            let args = [
+                "interface",
+                family,
+                "set",
+                "dnsservers",
+                &name,
+                "source=dhcp",
+            ];
+            result = result.and(run("netsh", &args));
+        }
+        result?;
         run("ipconfig", &["/flushdns"])
     }
 }

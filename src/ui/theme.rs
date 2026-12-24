@@ -16,6 +16,7 @@ pub const HOVER: f32 = 0.06;
 pub const ANIM: f32 = 0.12;
 pub const PAGE: f32 = 0.2;
 pub const WARNING: Color32 = Color32::from_rgb(226, 170, 82);
+pub const FOCUS: Color32 = Color32::from_rgb(130, 170, 240);
 pub const BORDER: Color32 = Color32::from_rgb(58, 72, 94);
 
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {

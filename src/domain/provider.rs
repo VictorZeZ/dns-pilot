@@ -1,4 +1,4 @@
-use super::{DnsConfig, IpFamily, Stats};
+use super::{DnsConfig, IpFamily, Quality, Stats};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -18,6 +18,19 @@ pub struct Provider {
     /// file is the user's and is never touched.
     #[serde(default)]
     pub builtin: bool,
+    #[serde(skip)]
+    pub kind: Kind,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Kind {
+    /// An entry of the saved list.
+    #[default]
+    Listed,
+    /// The connection with no DNS set by hand.
+    Automatic,
+    /// Whatever is set by hand right now.
+    Current,
 }
 
 /// Which families to test the ranking by, and to set.
@@ -84,11 +97,30 @@ impl Provider {
             ipv4: parse(IpFamily::V4, ipv4)?,
             ipv6: parse(IpFamily::V6, ipv6)?,
             builtin: false,
+            kind: Kind::Listed,
         };
         if provider.ipv4.is_empty() && provider.ipv6.is_empty() {
             return Err(fail(None, "Enter at least one IPv4 or IPv6 address."));
         }
         Ok(provider)
+    }
+
+    /// A read-only entry describing the connection as it is.
+    pub fn live(name: &str, kind: Kind, addresses: impl Iterator<Item = IpAddr>) -> Self {
+        let (ipv4, ipv6): (Vec<IpAddr>, Vec<IpAddr>) = addresses.partition(IpAddr::is_ipv4);
+        let texts = |list: Vec<IpAddr>| list.iter().take(2).map(IpAddr::to_string).collect();
+        Self {
+            name: name.to_owned(),
+            ipv4: texts(ipv4),
+            ipv6: texts(ipv6),
+            builtin: false,
+            kind,
+        }
+    }
+
+    /// Added by the user, so it can be removed.
+    pub fn is_own(&self) -> bool {
+        self.kind == Kind::Listed && !self.builtin
     }
 
     fn texts(&self, family: IpFamily) -> &[String] {
@@ -116,28 +148,59 @@ impl Provider {
 
     /// The preferred choice if this provider has it, else the first it does have.
     pub fn effective(&self, preferred: FamilyChoice) -> Option<FamilyChoice> {
+        // Going back to automatic works for any family.
+        if self.kind == Kind::Automatic {
+            return Some(preferred);
+        }
         std::iter::once(preferred)
             .chain(FamilyChoice::ALL)
             .find(|c| self.supports(*c))
     }
 
-    /// Higher is better; None if nothing answered or the family is missing.
-    pub fn score(&self, choice: FamilyChoice, results: &HashMap<IpAddr, Stats>) -> Option<f32> {
+    /// Ping and loss for the chosen family, with the preferred server weighted
+    /// above the alternate. None until there is something to report.
+    pub fn measure(
+        &self,
+        choice: FamilyChoice,
+        results: &HashMap<IpAddr, Stats>,
+    ) -> Option<Quality> {
         if !self.supports(choice) {
             return None;
         }
-        let family_score = |family: &IpFamily| {
+        let mut families = Vec::new();
+        for family in choice.families() {
             let servers = self.config(*family)?.servers;
-            let of = |ip: &IpAddr| results.get(ip).map_or(0.0, Stats::score);
-            let first = of(servers.first()?);
-            Some(servers.get(1).map_or(first, |second| {
-                first * PREFERRED_WEIGHT + of(second) * (1.0 - PREFERRED_WEIGHT)
-            }))
-        };
-        let scores: Vec<f32> = choice.families().iter().filter_map(family_score).collect();
-        let score = scores.iter().sum::<f32>() / scores.len() as f32;
+            let weights = [PREFERRED_WEIGHT, 1.0 - PREFERRED_WEIGHT];
+            let parts = servers.iter().zip(weights).filter_map(|(ip, weight)| {
+                results.get(ip).map(|stats| (weight, Quality::from(stats)))
+            });
+            families.extend(combine(parts));
+        }
+        combine(families.into_iter().map(|q| (1.0, q)))
+    }
+
+    /// Higher is better; None if nothing answered or the family is missing.
+    pub fn score(&self, choice: FamilyChoice, results: &HashMap<IpAddr, Stats>) -> Option<f32> {
+        let score = self.measure(choice, results)?.score();
         (score > 0.0).then_some(score)
     }
+}
+
+/// Weighted mean; ping only counts the parts that answered.
+fn combine(parts: impl Iterator<Item = (f32, Quality)>) -> Option<Quality> {
+    let (mut weight, mut loss, mut ping, mut answered) = (0.0, 0.0, 0.0, 0.0);
+    for (w, quality) in parts {
+        weight += w;
+        loss += w * quality.loss_percent;
+        if let Some(ms) = quality.ping_ms {
+            ping += w * ms;
+            answered += w;
+        }
+    }
+    (weight > 0.0).then(|| Quality {
+        ping_ms: (answered > 0.0).then(|| ping / answered),
+        loss_percent: loss / weight,
+    })
 }
 
 /// Fresh built-ins plus the user's own entries, so updates can add, correct and
@@ -205,17 +268,5 @@ mod tests {
         let list = merge(vec![named("Google", "8.8.8.8")], saved);
         let expected = vec![shipped("Google", "8.8.8.8"), named("Mine", "9.9.9.9")];
         assert_eq!(list, expected);
-    }
-
-    #[test]
-    fn reliable_beats_fast_but_lossy() {
-        let stats = |ms, received| Stats {
-            sent: 10,
-            received,
-            average_ms: ms,
-            jitter_ms: 0.0,
-        };
-        assert!(stats(40.0, 10).score() > stats(20.0, 9).score());
-        assert_eq!(stats(0.0, 0).score(), 0.0);
     }
 }

@@ -4,7 +4,7 @@ use super::theme::{self, ANIM, HOVER, mix};
 use super::widgets::{self, Segment};
 use super::{add_page, pager};
 use crate::app::{Action, AppState, ScannerState};
-use crate::domain::{Depth, FamilyChoice, Provider, Stats};
+use crate::domain::{Depth, FamilyChoice, Grade, Kind, Provider, Quality};
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Layout, Rect, RichText, Sense, Ui, pos2, vec2,
 };
@@ -12,8 +12,7 @@ use eframe::egui::{
 const ROW: f32 = 48.0;
 const DETAIL: f32 = 20.0;
 const GAP: f32 = 6.0;
-const FAST_MS: f32 = 60.0;
-const SLOW_MS: f32 = 150.0;
+const BEST_WIDTH: f32 = 70.0;
 
 pub fn show(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
     // The add form slides in over the list, inside this page.
@@ -33,10 +32,24 @@ fn list_page(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
     ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
         apply_bar(ui, state, action);
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink(false)
-                .show(ui, |ui| list(ui, state, action));
+            family_lists(ui, state, action);
         });
+    });
+}
+
+/// One list per family choice, sliding sideways like the app's pages.
+fn family_lists(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
+    let area = ui.available_rect_before_wrap();
+    ui.allocate_rect(area, Sense::hover());
+    let shown = state.scanner.choice;
+    let index = FamilyChoice::ALL.iter().position(|c| *c == shown);
+    let outer = area.expand(pager::PADDING);
+    pager::show(ui, outer, "families", index.unwrap_or(0), |ui, i| {
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                list(ui, &mut state.scanner, FamilyChoice::ALL[i], action);
+            });
     });
 }
 
@@ -45,6 +58,7 @@ fn controls(ui: &mut Ui, scanner: &mut ScannerState, action: &mut Option<Action>
     let count = scanner.targets().len();
     let segments = Depth::ALL.map(|d| Segment {
         hint: Some(d.estimate(count)),
+        locked: d == scanner.depth,
         ..Segment::new(d.label())
     });
     let selected = Depth::ALL.iter().position(|d| *d == scanner.depth);
@@ -54,15 +68,22 @@ fn controls(ui: &mut Ui, scanner: &mut ScannerState, action: &mut Option<Action>
         }
     });
     ui.horizontal(|ui| {
-        let add_width = 90.0;
-        let width = ui.available_width() - add_width - ui.spacing().item_spacing.x;
+        let (clear_width, add_width) = (72.0, 64.0);
+        let spacing = 2.0 * ui.spacing().item_spacing.x;
+        let width = ui.available_width() - clear_width - add_width - spacing;
         let (label, fill, next) = if running {
             ("Stop test", theme::DANGER, Action::StopScan)
+        } else if scanner.tested() {
+            ("Test again", theme::ACCENT, Action::StartScan)
         } else {
             ("Start test", theme::ACCENT, Action::StartScan)
         };
         if widgets::button(ui, label, fill, width, count > 0) {
             *action = Some(next);
+        }
+        let clearable = !running && scanner.tested();
+        if widgets::button(ui, "Clear", theme::SURFACE, clear_width, clearable) {
+            scanner.clear_results();
         }
         if widgets::button(ui, "Add", theme::SURFACE, add_width, !running) {
             scanner.adding = true;
@@ -88,151 +109,151 @@ fn progress(ui: &mut Ui, scanner: &ScannerState) {
 
 /// Drawn bottom-up: the first item here is the lowest on screen.
 fn apply_bar(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
-    let scanner = &state.scanner;
-    let selected = scanner.selected();
-    let is_best = scanner
-        .best()
-        .zip(selected)
-        .is_some_and(|(best, chosen)| best.name == chosen.name);
-    let ready = scanner.finished()
-        && selected.is_some()
-        && !scanner.selected_configs().is_empty()
-        && state.selected.is_some()
-        && !state.busy;
+    let ready = state.scanner.plan().is_some() && !state.busy;
+    let can_pick_best = state.scanner.best().is_some() && !state.scanner.best_is_selected();
     // A fixed height: in a bottom-up layout a growing row would slide under the bar.
     let row = vec2(ui.available_width(), 38.0);
     ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
-        let t = ui
-            .ctx()
-            .animate_bool_with_time(ui.id().with("best"), is_best, ANIM);
-        let width = ui.available_width() - t * 64.0;
+        let width = ui.available_width() - BEST_WIDTH - ui.spacing().item_spacing.x;
         if widgets::button(ui, "Set selected", theme::ACCENT, width, ready) {
             *action = Some(Action::ApplySelected);
         }
-        if t > 0.0 {
-            let color = theme::SUCCESS.gamma_multiply(t);
-            ui.label(RichText::new("(Best)").color(color));
+        let green = mix(theme::FIELD, theme::SUCCESS, 0.5);
+        if widgets::button(ui, "Best", green, BEST_WIDTH, can_pick_best) {
+            state.scanner.select_best();
         }
     });
 
+    let scanner = &state.scanner;
+    let selected = scanner.selected();
     let effective = selected.and_then(|p| p.effective(scanner.choice));
+    let shown = effective.unwrap_or(scanner.choice);
     let segments = FamilyChoice::ALL.map(|c| Segment {
-        enabled: selected.is_none_or(|p| p.supports(c)),
+        enabled: selected.is_none_or(|p| p.kind == Kind::Automatic || p.supports(c)),
+        // While a selection forces another family, that one stays clickable
+        // so the list can be switched to it.
+        locked: c == scanner.choice && c == shown,
         ..Segment::new(c.label())
     });
-    let shown = effective.unwrap_or(scanner.choice);
     let index = FamilyChoice::ALL.iter().position(|c| *c == shown);
     if let Some(i) = widgets::segmented(ui, &segments, index.unwrap_or(0)) {
         state.scanner.set_choice(FamilyChoice::ALL[i]);
     }
-    match &state.selected {
-        Some(adapter) => muted(ui, &format!("Set on: {adapter}")),
-        None => muted(ui, "No active adapter."),
-    }
+    adapter_line(ui, &state.scanner);
     feedback(ui, state);
-    if let Some(error) = &state.scanner.store_error {
+    let scanner = &state.scanner;
+    if scanner.link.as_ref().is_some_and(|l| l.behind_vpn) {
+        let note = "VPN is on: testing and setting your direct connection.";
+        ui.label(RichText::new(note).small().color(theme::WARNING));
+    }
+    if scanner.looks_intercepted() {
+        let note = "Replies are too fast: a program on this PC may be answering them.";
+        ui.label(RichText::new(note).small().color(theme::WARNING));
+    }
+    if let Some(error) = &scanner.store_error {
         ui.label(RichText::new(error).color(theme::DANGER));
     }
 }
 
-fn list(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
-    let scanner = &mut state.scanner;
+fn adapter_line(ui: &mut Ui, scanner: &ScannerState) {
+    let Some(link) = &scanner.link else {
+        muted(ui, "No internet connection found.");
+        return;
+    };
+    let mut line = egui::text::LayoutJob::default();
+    let mut part = |text: &str, color: Color32| {
+        let font = FontId::proportional(13.0);
+        line.append(text, 0.0, egui::TextFormat::simple(font, color));
+    };
+    let accent = mix(theme::ACCENT, theme::MUTED, 0.35);
+    part("Test on: ", theme::MUTED);
+    part(&link.name, accent);
+    part("   |   ", theme::BORDER);
+    part("Set on: ", theme::MUTED);
+    part(&link.name, accent);
+    ui.add(egui::Label::new(line).truncate());
+}
+
+fn list(
+    ui: &mut Ui,
+    scanner: &mut ScannerState,
+    choice: FamilyChoice,
+    action: &mut Option<Action>,
+) {
     let ctx = ui.ctx().clone();
-    let order = scanner.ranked();
+    let order: Vec<Provider> = scanner.ranked(choice).into_iter().cloned().collect();
     let extras: Vec<f32> = order
         .iter()
-        .map(|&i| {
-            let p = &scanner.providers[i];
+        .map(|p| {
             let open = scanner.selected.as_ref() == Some(&p.name);
             let id = egui::Id::new(("open", &p.name));
-            let t = ctx.animate_bool_with_time(id, open, ANIM);
-            t * details_height(p)
+            ctx.animate_bool_with_time(id, open, ANIM) * details_height(p)
         })
         .collect();
     let total = order.len() as f32 * (ROW + GAP) + extras.iter().sum::<f32>();
     let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), total), Sense::hover());
     let mut above = 0.0;
-    for (rank, (&i, extra)) in order.iter().zip(extras).enumerate() {
-        let provider = scanner.providers[i].clone();
-        // Only the rank is animated, so rows glide to their place after a test.
-        let slot = egui::Id::new(("rank", &provider.name));
+    for (rank, (provider, extra)) in order.iter().zip(extras).enumerate() {
+        // Each family keeps its own positions: switching slides whole lists,
+        // and rows only glide when a finished test re-ranks them.
+        let slot = egui::Id::new(("rank", choice.label(), scanner.generation, &provider.name));
         let y = ctx.animate_value_with_time(slot, rank as f32 * (ROW + GAP), theme::PAGE) + above;
         above += extra;
         let rect = Rect::from_min_size(area.min + vec2(0.0, y), vec2(area.width(), ROW + extra));
         if ui.is_rect_visible(rect) {
-            row(ui, rect, &provider, scanner, action);
+            row(ui, rect, provider, choice, scanner, action);
         }
     }
 }
 
 fn details_height(provider: &Provider) -> f32 {
     let lines = provider.ipv4.len() + provider.ipv6.len();
-    let remove = if !provider.builtin { 30.0 } else { 0.0 };
+    let remove = if provider.is_own() { 30.0 } else { 0.0 };
     lines as f32 * DETAIL + remove + GAP
 }
 
 /// Ping and loss text with the colour that rates them.
-fn rating(stats: &Stats) -> (String, Color32) {
-    if stats.received == 0 {
+fn rating(quality: Quality) -> (String, Color32) {
+    let Some(ping) = quality.ping_ms else {
         return ("No response".to_owned(), theme::DANGER);
-    }
-    let color = match stats.average_ms {
-        ms if ms < FAST_MS && stats.received == stats.sent => theme::SUCCESS,
-        ms if ms < SLOW_MS => theme::WARNING,
-        _ => theme::DANGER,
     };
-    let text = format!(
-        "{:.0} ms, {:.0}% loss",
-        stats.average_ms,
-        stats.loss_percent()
-    );
-    (text, color)
+    let color = match quality.grade() {
+        Grade::Good => theme::SUCCESS,
+        Grade::Fair => theme::WARNING,
+        Grade::Poor => theme::DANGER,
+    };
+    let loss = quality.loss_percent;
+    (format!("{ping:.0} ms, {loss:.0}% loss"), color)
 }
 
-/// The row summary over every address of the chosen family.
-fn summary(provider: &Provider, scanner: &ScannerState) -> (String, Color32) {
-    if !provider.supports(scanner.choice) {
-        let missing = format!("No {}", scanner.choice.label());
-        let text = if scanner.choice == FamilyChoice::Both {
+/// The same figures the ranking uses.
+fn summary(provider: &Provider, choice: FamilyChoice, scanner: &ScannerState) -> (String, Color32) {
+    if !provider.supports(choice) {
+        let text = if choice == FamilyChoice::Both {
             "One family only".to_owned()
         } else {
-            missing
+            format!("No {}", choice.label())
         };
         return (text, theme::MUTED);
     }
-    let found: Vec<&Stats> = provider
-        .addresses(scanner.choice)
-        .filter_map(|ip| scanner.results.get(&ip))
-        .collect();
-    if found.is_empty() {
-        let waiting = if scanner.scan.is_some() {
-            "Testing…"
-        } else {
-            "Not tested"
-        };
-        return (waiting.to_owned(), theme::MUTED);
+    match provider.measure(choice, &scanner.results) {
+        Some(quality) => rating(quality),
+        None if scanner.scan.is_some() => ("Testing…".to_owned(), theme::MUTED),
+        None => ("Not tested".to_owned(), theme::MUTED),
     }
-    let sent = found.iter().map(|s| s.sent).sum();
-    let received: u32 = found.iter().map(|s| s.received).sum();
-    let time: f32 = found.iter().map(|s| s.average_ms * s.received as f32).sum();
-    rating(&Stats {
-        sent,
-        received,
-        average_ms: time / received.max(1) as f32,
-        jitter_ms: 0.0,
-    })
 }
 
 fn row(
     ui: &mut Ui,
     rect: Rect,
     provider: &Provider,
+    choice: FamilyChoice,
     scanner: &mut ScannerState,
     action: &mut Option<Action>,
 ) {
-    let id = egui::Id::new(("row", &provider.name));
+    let id = egui::Id::new(("row", choice.label(), &provider.name));
     let head = Rect::from_min_size(rect.min, vec2(rect.width(), ROW));
-    let response = ui.interact(head, id, Sense::click());
+    let response = widgets::clickable(ui.interact(head, id, Sense::click()), true);
     let selected = scanner.selected.as_ref() == Some(&provider.name);
     let hover = ui
         .ctx()
@@ -249,14 +270,14 @@ fn row(
     let fill = mix(base, Color32::WHITE, hover * 0.06 + pressed);
     ui.painter().rect_filled(rect, theme::RADIUS, fill);
     let border = if response.has_focus() {
-        theme::TEXT
+        theme::FOCUS
     } else {
         theme::ACCENT.gamma_multiply(on)
     };
     ui.painter()
         .rect_stroke(rect, theme::RADIUS, egui::Stroke::new(1.0_f32, border));
 
-    let (text, color) = summary(provider, scanner);
+    let (text, color) = summary(provider, choice, scanner);
     let right = head.right_center() - vec2(12.0, 0.0);
     let small = FontId::proportional(13.0);
     let used = ui
@@ -264,7 +285,7 @@ fn row(
         .text(right, Align2::RIGHT_CENTER, text, small, color);
     let clip = Rect::from_min_max(head.min, pos2(used.left() - 8.0, head.bottom()));
     let mut name = provider.name.clone();
-    if !provider.builtin {
+    if provider.is_own() {
         name.push_str("  (yours)");
     }
     ui.painter()
@@ -280,8 +301,7 @@ fn row(
         egui::WidgetInfo::labeled(egui::WidgetType::SelectableLabel, true, &provider.name)
     });
     if response.clicked() {
-        scanner.selected = Some(provider.name.clone());
-        scanner.confirm_remove = None;
+        scanner.toggle(&provider.name);
     }
     if rect.height() > ROW {
         details(ui, rect, provider, scanner, action);
@@ -304,7 +324,7 @@ fn details(
         let at = pos2(rect.left() + 12.0, y);
         painter.text(at, Align2::LEFT_CENTER, address, font, theme::MUTED);
         let stats = address.parse().ok().and_then(|ip| scanner.results.get(&ip));
-        if let Some((text, color)) = stats.map(rating) {
+        if let Some((text, color)) = stats.map(|s| rating(s.into())) {
             let at = pos2(rect.right() - 12.0, y);
             let font = FontId::proportional(12.0);
             painter.text(at, Align2::RIGHT_CENTER, text, font, color);
@@ -312,7 +332,7 @@ fn details(
         y += DETAIL;
     }
     let open = scanner.selected.as_ref() == Some(&provider.name);
-    if provider.builtin || !open {
+    if !provider.is_own() || !open {
         return;
     }
     let button = Rect::from_min_size(pos2(rect.left() + 12.0, y - 6.0), vec2(150.0, 30.0));

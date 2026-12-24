@@ -1,5 +1,6 @@
 //! The section bar docked to the bottom of the window.
 use super::theme::{self, ANIM, HOVER, mix};
+use super::widgets::clickable;
 use crate::app::{AppState, Page};
 use eframe::egui::{
     self, Align2, FontId, Image, Rect, Rounding, Sense, Stroke, Ui, include_image, vec2,
@@ -35,19 +36,22 @@ pub fn show(ui: &mut Ui, bar: Rect, state: &mut AppState) {
             Page::Log => (include_image!("../../assets/logs.svg"), "Log"),
         };
         let rect = part(i as f32);
-        let response = ui.interact(rect, ui.id().with(("nav", i)), Sense::click());
-        let hover = ui
-            .ctx()
-            .animate_bool_with_time(response.id, response.hovered(), HOVER);
+        // The open tab has nowhere to go, so it takes no hover or clicks.
+        let open = state.page == page;
+        let sense = if open { Sense::hover() } else { Sense::click() };
+        let response = ui.interact(rect, ui.id().with(("nav", i)), sense);
+        let response = clickable(response, !open);
+        let hovered = !open && response.hovered();
+        let hover = ui.ctx().animate_bool_with_time(response.id, hovered, HOVER);
         let active =
             ui.ctx()
                 .animate_bool_with_time(response.id.with("on"), state.page == page, ANIM);
-        let pressed = response.is_pointer_button_down_on();
+        let pressed = !open && response.is_pointer_button_down_on();
         let shade = if pressed { 28.0 } else { hover * 12.0 };
         let white = egui::Color32::from_white_alpha(shade as u8);
         ui.painter().rect_filled(rect, theme::RADIUS, white);
         if response.has_focus() {
-            let stroke = Stroke::new(1.5_f32, theme::TEXT);
+            let stroke = Stroke::new(1.5_f32, theme::FOCUS);
             ui.painter().rect_stroke(rect, theme::RADIUS, stroke);
         }
         let color = mix(theme::MUTED, theme::TEXT, active.max(hover));

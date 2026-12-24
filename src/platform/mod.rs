@@ -1,5 +1,6 @@
-use crate::domain::{DnsConfig, DnsStatus};
+use crate::domain::{DnsConfig, DnsStatus, IpFamily, Link};
 use crate::error::Result;
+use std::net::UdpSocket;
 use std::sync::Arc;
 
 mod instance;
@@ -18,7 +19,11 @@ pub trait DnsBackend: Send + Sync {
     }
     fn status(&self, adapter: &str) -> Result<DnsStatus>;
     fn apply(&self, adapter: &str, config: &DnsConfig) -> Result<()>;
-    fn clear(&self, adapter: &str) -> Result<()>;
+    fn clear(&self, adapter: &str, families: &[IpFamily]) -> Result<()>;
+    /// The physical adapter that reaches the internet, even while a VPN is on.
+    fn direct_link(&self) -> Option<Link> {
+        None
+    }
 }
 
 pub fn backend() -> Arc<dyn DnsBackend> {
@@ -34,4 +39,15 @@ pub fn relaunch_elevated() -> bool {
     return windows::relaunch_elevated();
     #[cfg(not(windows))]
     return false;
+}
+
+/// Keeps a socket's traffic on one adapter, so a VPN cannot capture the test.
+pub fn use_interface(socket: &UdpSocket, index: u32, ipv6: bool) -> std::io::Result<()> {
+    #[cfg(windows)]
+    return windows::use_interface(socket, index, ipv6);
+    #[cfg(not(windows))]
+    {
+        let _ = (socket, index, ipv6);
+        Ok(())
+    }
 }

@@ -1,6 +1,15 @@
 use super::theme::{self, ANIM, HOVER, mix};
 use eframe::egui::{self, Align2, Color32, FontId, Image, Rect, Sense, Stroke, Ui, vec2};
 
+/// Shows the hand cursor over anything that will react to a click.
+pub fn clickable(response: egui::Response, enabled: bool) -> egui::Response {
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
 fn text(ui: &Ui, pos: egui::Pos2, align: Align2, value: &str, color: Color32) {
     ui.painter()
         .text(pos, align, value, FontId::proportional(15.0), color);
@@ -34,6 +43,7 @@ fn sized_button(ui: &mut Ui, label: &str, fill: Color32, size: egui::Vec2, enabl
         Sense::hover()
     };
     let (rect, response) = ui.allocate_exact_size(size, sense);
+    let response = clickable(response, enabled);
     let ctx = ui.ctx();
     let hover = ctx.animate_bool_with_time(response.id, enabled && response.hovered(), HOVER);
     let on = ctx.animate_bool_with_time(response.id.with("on"), enabled, ANIM);
@@ -46,7 +56,7 @@ fn sized_button(ui: &mut Ui, label: &str, fill: Color32, size: egui::Vec2, enabl
     ui.painter().rect_filled(shape, theme::RADIUS, color);
     if response.has_focus() {
         ui.painter()
-            .rect_stroke(shape, theme::RADIUS, Stroke::new(1.5_f32, theme::TEXT));
+            .rect_stroke(shape, theme::RADIUS, Stroke::new(1.5_f32, theme::FOCUS));
     }
     text(
         ui,
@@ -67,6 +77,7 @@ pub fn icon_button(
     angle: f32,
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
+    let response = clickable(response, true);
     let t = ui
         .ctx()
         .animate_bool_with_time(response.id, response.hovered(), HOVER);
@@ -85,6 +96,8 @@ pub struct Segment<'a> {
     /// Small second line under the label.
     pub hint: Option<String>,
     pub enabled: bool,
+    /// Already chosen, so there is nothing to click.
+    pub locked: bool,
 }
 
 impl<'a> Segment<'a> {
@@ -93,6 +106,7 @@ impl<'a> Segment<'a> {
             label,
             hint: None,
             enabled: true,
+            locked: false,
         }
     }
 }
@@ -125,20 +139,17 @@ pub fn segmented(ui: &mut Ui, segments: &[Segment], selected: usize) -> Option<u
     for (i, segment) in segments.iter().enumerate() {
         let r = part(i as f32);
         let enabled = segment.enabled && ui.is_enabled();
-        let sense = if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        };
-        let response = ui.interact(r, base.id.with(i), sense);
-        let hovered = enabled && response.hovered() && i != selected;
+        let live = enabled && !segment.locked;
+        let sense = if live { Sense::click() } else { Sense::hover() };
+        let response = clickable(ui.interact(r, base.id.with(i), sense), live);
+        let hovered = live && response.hovered();
         let t = ui.ctx().animate_bool_with_time(response.id, hovered, HOVER);
-        let pressed = enabled && response.is_pointer_button_down_on();
+        let pressed = live && response.is_pointer_button_down_on();
         let shade = if pressed { 28.0 } else { t * 14.0 };
         ui.painter()
             .rect_filled(r, theme::RADIUS, Color32::from_white_alpha(shade as u8));
         if response.has_focus() {
-            let stroke = Stroke::new(1.5_f32, theme::TEXT);
+            let stroke = Stroke::new(1.5_f32, theme::FOCUS);
             ui.painter().rect_stroke(r, theme::RADIUS, stroke);
         }
         let color = if enabled {
@@ -203,7 +214,7 @@ pub fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) -> (bool,
         ctx.animate_bool_with_time(edit.id.with("hover"), ui.rect_contains_pointer(rect), HOVER);
     let focus = ctx.animate_bool_with_time(edit.id.with("focus"), edit.has_focus(), ANIM);
     let color = mix(
-        mix(theme::SURFACE, theme::MUTED, hover),
+        mix(theme::SURFACE, theme::ACCENT, hover * 0.55),
         theme::ACCENT,
         focus,
     );
@@ -220,7 +231,7 @@ fn row(
     active: bool,
     current: bool,
 ) -> egui::Response {
-    let response = ui.interact(rect, id, Sense::click());
+    let response = clickable(ui.interact(rect, id, Sense::click()), true);
     let t = ui
         .ctx()
         .animate_bool_with_time(id, response.hovered(), HOVER);

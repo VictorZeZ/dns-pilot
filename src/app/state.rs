@@ -109,6 +109,7 @@ impl AppState {
         self.selected = outcome.selected;
         self.status = outcome.status;
         self.current = outcome.current;
+        self.scanner.set_link(outcome.link);
         match &outcome.result {
             Err(e) => crate::journal::add(format!("Error: {e}")),
             Ok(Some(message)) => crate::journal::add(message),

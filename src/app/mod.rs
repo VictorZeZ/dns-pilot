@@ -4,6 +4,7 @@ mod state;
 mod store;
 mod worker;
 
+use scanner::Plan;
 pub use scanner::ScannerState;
 pub use state::{Action, AppState, Notice, Page, Slot};
 
@@ -55,13 +56,11 @@ impl DnsApp {
                 Ok(config) => Job::Apply(vec![config]),
                 Err(e) => return self.state.notice = Some(Notice::Error(e)),
             },
-            Action::ApplySelected => {
-                let configs = self.state.scanner.selected_configs();
-                if configs.is_empty() {
-                    return;
-                }
-                Job::Apply(configs)
-            }
+            Action::ApplySelected => match self.state.scanner.plan() {
+                Some(Plan::Set(configs)) => Job::ApplyDirect(configs),
+                Some(Plan::Reset(families)) => Job::ResetDirect(families),
+                None => return,
+            },
             Action::Clear => Job::Clear,
             Action::StartScan => return self.start_scan(ctx),
             Action::StopScan => {
@@ -94,10 +93,11 @@ impl DnsApp {
     fn start_scan(&mut self, ctx: &egui::Context) {
         let scanner = &mut self.state.scanner;
         let targets = scanner.targets();
-        scanner.results.clear();
+        scanner.clear_results();
         scanner.total = targets.len();
-        crate::journal::add(format!("Testing {} DNS addresses", targets.len()));
-        scanner.scan = Some(scan::start(ctx.clone(), targets, scanner.depth));
+        crate::journal::add("DNS test started");
+        let backend = self.backend.clone();
+        scanner.scan = Some(scan::start(ctx.clone(), backend, targets, scanner.depth));
         self.state.notice = None;
     }
 
@@ -129,8 +129,14 @@ impl eframe::App for DnsApp {
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll();
-        if let Some(action) = crate::ui::show(ctx, &mut self.state) {
+        let page = self.state.page;
+        let action = crate::ui::show(ctx, &mut self.state);
+        // A VPN or cable may have changed since the scanner was last open.
+        let entered = page != self.state.page && self.state.page == Page::Scanner;
+        if let Some(action) = action {
             self.dispatch(ctx, action);
+        } else if entered && self.pending.is_none() {
+            self.dispatch(ctx, Action::Refresh);
         }
     }
 }

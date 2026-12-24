@@ -63,21 +63,17 @@ pub struct Stats {
     pub sent: u32,
     pub received: u32,
     pub average_ms: f32,
-    /// Mean difference between consecutive replies.
-    pub jitter_ms: f32,
 }
 
 impl Stats {
     /// `None` is a lost probe.
     pub fn from_samples(samples: &[Option<f32>]) -> Self {
         let times: Vec<f32> = samples.iter().copied().flatten().collect();
-        let mean = |sum: f32, count: usize| if count == 0 { 0.0 } else { sum / count as f32 };
-        let steps = times.windows(2).map(|w| (w[1] - w[0]).abs()).sum();
+        let average_ms = times.iter().sum::<f32>() / times.len().max(1) as f32;
         Self {
             sent: samples.len() as u32,
             received: times.len() as u32,
-            average_ms: mean(times.iter().sum(), times.len()),
-            jitter_ms: mean(steps, times.len().saturating_sub(1)),
+            average_ms,
         }
     }
 
@@ -86,16 +82,6 @@ impl Stats {
             return 0.0;
         }
         (self.sent - self.received) as f32 * 100.0 / self.sent as f32
-    }
-
-    /// Internal ranking value. Loss is raised to a power because a dropped
-    /// lookup stalls a page far longer than a few extra milliseconds.
-    pub fn score(&self) -> f32 {
-        if self.received == 0 {
-            return 0.0;
-        }
-        let delivered = 1.0 - self.loss_percent() / 100.0;
-        delivered.powi(4) * 1000.0 / (50.0 + self.average_ms + self.jitter_ms / 2.0)
     }
 }
 
@@ -126,11 +112,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn summarises_loss_latency_and_jitter() {
+    fn summarises_loss_and_latency() {
         let stats = Stats::from_samples(&[Some(10.0), None, Some(30.0), Some(20.0)]);
         assert_eq!(stats.loss_percent(), 25.0);
         assert_eq!(stats.average_ms, 20.0);
-        assert_eq!(stats.jitter_ms, 15.0);
     }
 
     #[test]
