@@ -2,11 +2,12 @@ use crate::domain::{DnsConfig, DnsStatus};
 use crate::error::Result;
 use crate::platform::DnsBackend;
 use eframe::egui;
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 
 pub enum Job {
     Refresh,
-    Apply(DnsConfig),
+    /// One entry per IP family to set.
+    Apply(Vec<DnsConfig>),
     Clear,
 }
 
@@ -36,7 +37,10 @@ pub fn spawn(
 
 fn run(backend: &dyn DnsBackend, selected: Option<String>, job: Job) -> Outcome {
     let mut result = match (&job, &selected) {
-        (Job::Apply(config), Some(a)) => backend.apply(a, config).map(|_| Some("DNS applied.")),
+        (Job::Apply(configs), Some(a)) => configs
+            .iter()
+            .try_for_each(|config| backend.apply(a, config))
+            .map(|_| Some("DNS applied.")),
         (Job::Clear, Some(a)) => backend.clear(a).map(|_| Some("DNS cleared.")),
         _ => Ok(None),
     };
@@ -58,5 +62,11 @@ fn run(backend: &dyn DnsBackend, selected: Option<String>, job: Job) -> Outcome 
         None => DnsStatus::default(),
     };
 
-    Outcome { adapters, selected, current, status, result }
+    Outcome {
+        adapters,
+        selected,
+        current,
+        status,
+        result,
+    }
 }

@@ -801,6 +801,7 @@ dependencies = [
  "eframe",
  "egui_extras",
  "ipconfig",
+ "serde",
  "serde_json",
  "sha2",
  "ureq",

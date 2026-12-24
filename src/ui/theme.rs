@@ -15,6 +15,7 @@ pub const CARD_RADIUS: f32 = 14.0;
 pub const HOVER: f32 = 0.06;
 pub const ANIM: f32 = 0.12;
 pub const PAGE: f32 = 0.2;
+pub const WARNING: Color32 = Color32::from_rgb(226, 170, 82);
 pub const BORDER: Color32 = Color32::from_rgb(58, 72, 94);
 
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -29,7 +30,13 @@ pub fn apply(ctx: &egui::Context) {
     visuals.selection.stroke = Stroke::new(1.5_f32, TEXT);
     // Tooltips, scrollbars and text selection follow the same corners.
     let w = &mut visuals.widgets;
-    for state in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+    for state in [
+        &mut w.noninteractive,
+        &mut w.inactive,
+        &mut w.hovered,
+        &mut w.active,
+        &mut w.open,
+    ] {
         state.rounding = egui::Rounding::same(RADIUS);
     }
     visuals.window_rounding = egui::Rounding::same(RADIUS);

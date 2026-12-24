@@ -42,7 +42,10 @@ pub fn start(ctx: egui::Context) -> mpsc::Receiver<Option<Ready>> {
 }
 
 fn parse(version: &str) -> Option<[u32; 3]> {
-    let mut parts = version.trim_start_matches('v').split('.').map(|p| p.parse().ok());
+    let mut parts = version
+        .trim_start_matches('v')
+        .split('.')
+        .map(|p| p.parse().ok());
     Some([parts.next()??, parts.next()??, parts.next()??])
 }
 
@@ -59,7 +62,9 @@ fn fetch(repo: &str) -> Result<Option<Ready>, Box<dyn std::error::Error>> {
         .user_agent("dns-pilot")
         .build();
     let release: serde_json::Value = agent
-        .get(&format!("https://api.github.com/repos/{repo}/releases/latest"))
+        .get(&format!(
+            "https://api.github.com/repos/{repo}/releases/latest"
+        ))
         .call()?
         .into_json()?;
 
@@ -75,12 +80,21 @@ fn fetch(repo: &str) -> Result<Option<Ready>, Box<dyn std::error::Error>> {
         .as_array()
         .and_then(|list| list.iter().find(|a| a["name"] == name.as_str()))
         .ok_or("release has no installer")?;
-    let url = asset["browser_download_url"].as_str().ok_or("installer has no link")?;
-    let expected = asset["digest"].as_str().ok_or("installer has no checksum")?;
+    let url = asset["browser_download_url"]
+        .as_str()
+        .ok_or("installer has no link")?;
+    let expected = asset["digest"]
+        .as_str()
+        .ok_or("installer has no checksum")?;
 
     journal::add(format!("Downloading version {version}"));
     let mut bytes = Vec::new();
-    agent.get(url).call()?.into_reader().take(100 << 20).read_to_end(&mut bytes)?;
+    agent
+        .get(url)
+        .call()?
+        .into_reader()
+        .take(100 << 20)
+        .read_to_end(&mut bytes)?;
     if format!("sha256:{:x}", Sha256::digest(&bytes)) != expected {
         return Err("downloaded file failed verification".into());
     }

@@ -27,7 +27,7 @@ fn main() -> eframe::Result {
     };
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([444.0, 660.0])
+            .with_inner_size([444.0, 700.0])
             .with_resizable(false)
             .with_decorations(false)
             .with_transparent(true)
@@ -48,7 +48,10 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             egui_extras::install_image_loaders(&cc.egui_ctx);
             ui::theme::apply(&cc.egui_ctx);
-            Ok(Box::new(app::DnsApp::new(cc.egui_ctx.clone(), platform::backend())))
+            Ok(Box::new(app::DnsApp::new(
+                cc.egui_ctx.clone(),
+                platform::backend(),
+            )))
         }),
     )
 }

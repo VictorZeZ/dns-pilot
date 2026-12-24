@@ -6,7 +6,11 @@ static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 pub fn add(message: impl AsRef<str>) {
-    let line = format!("{:>8.2}s  {}", START.elapsed().as_secs_f32(), message.as_ref());
+    let line = format!(
+        "{:>8.2}s  {}",
+        START.elapsed().as_secs_f32(),
+        message.as_ref()
+    );
     if let Ok(mut lines) = LINES.lock() {
         lines.push(line);
         let extra = lines.len().saturating_sub(300);

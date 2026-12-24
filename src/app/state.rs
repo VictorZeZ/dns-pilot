@@ -1,3 +1,5 @@
+use super::scanner::ScannerState;
+use super::store;
 use super::worker::Outcome;
 use crate::domain::{DnsConfig, DnsStatus, IpFamily};
 
@@ -6,8 +8,32 @@ pub enum Action {
     Apply,
     Clear,
     InstallUpdate,
-    /// Paste the clipboard into the preferred (0) or alternate (1) field.
-    Paste(usize),
+    Paste(Slot),
+    StartScan,
+    StopScan,
+    ApplySelected,
+    AddProvider,
+    RemoveProvider(String),
+}
+
+/// A text field the clipboard can be pasted into.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Slot {
+    /// Preferred (0) or alternate (1) on the DNS page.
+    Dns(usize),
+    CustomName,
+    Custom(IpFamily, usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Page {
+    Dns,
+    Scanner,
+    Log,
+}
+
+impl Page {
+    pub const ALL: [Self; 3] = [Self::Dns, Self::Scanner, Self::Log];
 }
 
 pub enum Notice {
@@ -26,9 +52,10 @@ pub struct AppState {
     pub busy: bool,
     pub update: Option<crate::update::Ready>,
     pub current: Option<String>,
-    /// Field index and message of a rejected paste.
-    pub paste_error: Option<(usize, String)>,
-    pub show_logs: bool,
+    /// Field and message of a rejected paste.
+    pub paste_error: Option<(Slot, String)>,
+    pub page: Page,
+    pub scanner: ScannerState,
 }
 
 impl Default for AppState {
@@ -44,7 +71,8 @@ impl Default for AppState {
             update: None,
             current: None,
             paste_error: None,
-            show_logs: false,
+            page: Page::Dns,
+            scanner: ScannerState::new(store::load()),
         }
     }
 }
@@ -55,15 +83,24 @@ impl AppState {
         DnsConfig::parse(self.family, primary, secondary)
     }
 
-    /// Fills a field only if the text is an address of the selected family.
-    pub(super) fn paste(&mut self, field: usize, text: &str) {
+    /// Fills an address field only if the text is an address of its family.
+    pub(super) fn paste(&mut self, slot: Slot, text: &str) {
         let text = text.trim();
-        if DnsConfig::parse(self.family, text, "").is_ok() {
-            self.inputs[self.family as usize][field] = text.to_owned();
+        let (family, value) = match slot {
+            Slot::Dns(i) => (self.family, &mut self.inputs[self.family as usize][i]),
+            Slot::Custom(family, i) => (family, &mut self.scanner.form.inputs[family as usize][i]),
+            Slot::CustomName => {
+                self.scanner.form.name = text.to_owned();
+                return;
+            }
+        };
+        if DnsConfig::parse(family, text, "").is_ok() {
+            *value = text.to_owned();
             self.paste_error = None;
         } else {
-            let message = format!("Can’t paste: the clipboard is not an {} address.", self.family.label());
-            self.paste_error = Some((field, message));
+            let label = family.label();
+            let message = format!("Can’t paste: the clipboard is not an {label} address.");
+            self.paste_error = Some((slot, message));
         }
     }
 

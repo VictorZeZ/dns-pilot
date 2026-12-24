@@ -41,7 +41,12 @@ mod imp {
         let title = wide("DNS Pilot");
         // SAFETY: both strings are NUL-terminated and outlive the call.
         unsafe {
-            MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR)
+            MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                title.as_ptr(),
+                MB_OK | MB_ICONERROR,
+            )
         };
     }
 }

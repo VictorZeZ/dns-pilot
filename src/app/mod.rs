@@ -1,11 +1,15 @@
+mod scan;
+mod scanner;
 mod state;
+mod store;
 mod worker;
 
-pub use state::{Action, AppState, Notice};
+pub use scanner::ScannerState;
+pub use state::{Action, AppState, Notice, Page, Slot};
 
 use crate::platform::DnsBackend;
 use eframe::egui;
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use worker::{Job, Outcome};
 
 pub struct DnsApp {
@@ -17,7 +21,12 @@ pub struct DnsApp {
 
 impl DnsApp {
     pub fn new(ctx: egui::Context, backend: Arc<dyn DnsBackend>) -> Self {
-        let mut app = Self { state: AppState::default(), backend, pending: None, update_check: crate::update::start(ctx.clone()) };
+        let mut app = Self {
+            state: AppState::default(),
+            backend,
+            pending: None,
+            update_check: crate::update::start(ctx.clone()),
+        };
         app.dispatch(&ctx, Action::Refresh);
         app
     }
@@ -25,7 +34,9 @@ impl DnsApp {
     fn dispatch(&mut self, ctx: &egui::Context, action: Action) {
         let job = match action {
             Action::InstallUpdate => {
-                let Some(update) = &self.state.update else { return };
+                let Some(update) = &self.state.update else {
+                    return;
+                };
                 match update.install() {
                     Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                     Err(e) => {
@@ -35,16 +46,40 @@ impl DnsApp {
                 }
                 return;
             }
-            Action::Paste(field) => {
+            Action::Paste(slot) => {
                 let text = arboard::Clipboard::new().and_then(|mut c| c.get_text());
-                return self.state.paste(field, &text.unwrap_or_default());
+                return self.state.paste(slot, &text.unwrap_or_default());
             }
             Action::Refresh => Job::Refresh,
             Action::Apply => match self.state.config() {
-                Ok(config) => Job::Apply(config),
+                Ok(config) => Job::Apply(vec![config]),
                 Err(e) => return self.state.notice = Some(Notice::Error(e)),
             },
+            Action::ApplySelected => {
+                let configs = self.state.scanner.selected_configs();
+                if configs.is_empty() {
+                    return;
+                }
+                Job::Apply(configs)
+            }
             Action::Clear => Job::Clear,
+            Action::StartScan => return self.start_scan(ctx),
+            Action::StopScan => {
+                crate::journal::add("Test stopped");
+                return self.state.scanner.finish();
+            }
+            Action::AddProvider => {
+                if let Err(error) = self.state.scanner.add() {
+                    self.state.scanner.form.error = Some(error);
+                }
+                return;
+            }
+            Action::RemoveProvider(name) => {
+                if let Err(message) = self.state.scanner.remove(&name) {
+                    self.state.notice = Some(Notice::Error(message));
+                }
+                return;
+            }
         };
         self.state.busy = true;
         self.state.notice = None;
@@ -56,7 +91,20 @@ impl DnsApp {
         ));
     }
 
+    fn start_scan(&mut self, ctx: &egui::Context) {
+        let scanner = &mut self.state.scanner;
+        let targets = scanner.targets();
+        scanner.results.clear();
+        scanner.total = targets.len();
+        crate::journal::add(format!("Testing {} DNS addresses", targets.len()));
+        scanner.scan = Some(scan::start(ctx.clone(), targets, scanner.depth));
+        self.state.notice = None;
+    }
+
     fn poll(&mut self) {
+        if self.state.scanner.poll() {
+            crate::journal::add("Test finished");
+        }
         if let Ok(Some(ready)) = self.update_check.try_recv() {
             self.state.update = Some(ready);
         }

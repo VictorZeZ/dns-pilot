@@ -29,6 +29,9 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"
 [Files]
 Source: "..\target\x86_64-pc-windows-msvc\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 
+; The app creates dns-list.json in {app} itself. It is deliberately not listed here
+; or under [UninstallDelete], so updates keep the DNS entries the user added.
+
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon

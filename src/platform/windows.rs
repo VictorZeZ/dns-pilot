@@ -22,7 +22,9 @@ pub fn relaunch_elevated() -> bool {
     if is_admin() {
         return false;
     }
-    let Ok(exe) = std::env::current_exe() else { return false };
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
     let file: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
     let verb: Vec<u16> = "runas".encode_utf16().chain(Some(0)).collect();
     // SAFETY: both strings are NUL-terminated and outlive the call.
@@ -41,20 +43,27 @@ pub fn relaunch_elevated() -> bool {
 
 fn run(program: &str, args: &[&str]) -> Result<()> {
     crate::journal::add(format!("> {program} {}", args.join(" ")));
-    let out = Command::new(program).args(args).creation_flags(CREATE_NO_WINDOW).output()?;
+    let out = Command::new(program)
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()?;
     if out.status.success() {
         return Ok(());
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let line = text.lines().find(|l| !l.trim().is_empty());
-    Err(Error::Command(line.unwrap_or("The command failed.").trim().to_owned()))
+    Err(Error::Command(
+        line.unwrap_or("The command failed.").trim().to_owned(),
+    ))
 }
 
 fn require_admin() -> Result<()> {
     if is_admin() {
         Ok(())
     } else {
-        Err(Error::Command("Restart DNS Pilot and allow the Windows permission prompt.".into()))
+        Err(Error::Command(
+            "Restart DNS Pilot and allow the Windows permission prompt.".into(),
+        ))
     }
 }
 
@@ -71,7 +80,10 @@ fn active_adapters() -> Result<Vec<Adapter>> {
 
 impl DnsBackend for WindowsDns {
     fn adapters(&self) -> Result<Vec<String>> {
-        Ok(active_adapters()?.iter().map(|a| a.friendly_name().to_owned()).collect())
+        Ok(active_adapters()?
+            .iter()
+            .map(|a| a.friendly_name().to_owned())
+            .collect())
     }
 
     fn current_adapter(&self) -> Option<String> {
@@ -108,7 +120,10 @@ impl DnsBackend for WindowsDns {
                 .map(str::to_owned)
                 .collect()
         };
-        Ok(DnsStatus { v4: read("Tcpip"), v6: read("Tcpip6") })
+        Ok(DnsStatus {
+            v4: read("Tcpip"),
+            v6: read("Tcpip6"),
+        })
     }
 
     fn apply(&self, adapter: &str, config: &DnsConfig) -> Result<()> {
@@ -134,7 +149,17 @@ impl DnsBackend for WindowsDns {
         require_admin()?;
         let name = format!("name={adapter}");
         let reset = |family| {
-            run("netsh", &["interface", family, "set", "dnsservers", &name, "source=dhcp"])
+            run(
+                "netsh",
+                &[
+                    "interface",
+                    family,
+                    "set",
+                    "dnsservers",
+                    &name,
+                    "source=dhcp",
+                ],
+            )
         };
         let (v4, v6) = (reset("ipv4"), reset("ipv6"));
         v4.and(v6)?;

@@ -8,6 +8,9 @@ A small, clean DNS changer written in Rust with [egui](https://github.com/emilk/
 - One-click paste with address validation
 - Reset an adapter back to automatic DNS
 - Settings stay after the app is closed
+- Scanner: tests a list of well-known DNS servers for ping and packet loss, ranks them and
+  sets the selected one (IPv4, IPv6 or both)
+- Add your own DNS servers to the list
 - Built-in activity log
 
 ## Requirements
@@ -21,6 +24,12 @@ cargo run                # development
 cargo test               # tests
 cargo build --release    # target/release/dns-pilot.exe
 ```
+
+## DNS list
+`dns-list.json` sits beside the installed app. Updates refresh the built-in entries (from
+`assets/dns-list.json`) and keep the ones you added.
+
+Ping is the round trip of a real DNS query over UDP port 53, not ICMP.
 
 ## Project structure
 | Path | Responsibility |

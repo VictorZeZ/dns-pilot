@@ -42,7 +42,10 @@ impl DnsConfig {
                 .parse()
                 .map_err(|_| format!("“{text}” is not a valid IP address."))?;
             if ip.is_ipv4() != (family == IpFamily::V4) || ip.is_unspecified() {
-                return Err(format!("“{text}” is not a usable {} address.", family.label()));
+                return Err(format!(
+                    "“{text}” is not a usable {} address.",
+                    family.label()
+                ));
             }
             servers.push(ip);
         }
