@@ -11,7 +11,8 @@ A small, clean DNS changer written in Rust with [egui](https://github.com/emilk/
 - Scanner: tests a list of well-known DNS servers for ping and packet loss, ranks them and
   sets the selected one (IPv4, IPv6 or both)
 - Add your own DNS servers to the list
-- Built-in activity log
+- Light, dark and system themes
+- Settings page with update controls and the activity log
 
 ## Requirements
 - Windows 10 or 11
@@ -51,8 +52,10 @@ To support another OS, implement `DnsBackend` and return it from `platform::back
 Download the latest `DNSPilot-Setup-x.y.z.exe` from the Releases page and run it.
 An existing installation is removed and replaced automatically.
 
-The app checks for a newer release on start, downloads and verifies it, then shows an
-**Update** button in the header. One click installs it and reopens the app.
+The app can check for a newer release on start (turn this off in **Settings**). Nothing is
+downloaded or installed until you ask: **Update** downloads and verifies the installer with a
+cancellable progress bar, and **Install** replaces the app and reopens it. **Skip** hides the
+header buttons until a newer version appears. Preferences are kept in `settings.json` beside the app.
 
 ## Releases
 Every push to `main` or `master` runs the tests, builds the installer and publishes a release.

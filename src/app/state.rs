@@ -1,13 +1,20 @@
 use super::scanner::ScannerState;
 use super::store;
+use super::updater::Updater;
 use super::worker::Outcome;
-use crate::domain::{DnsConfig, DnsStatus, IpFamily};
+use crate::domain::{DnsConfig, DnsStatus, IpFamily, Settings, ThemeChoice};
 
 pub enum Action {
     Refresh,
     Apply,
     Clear,
+    CheckUpdate,
+    DownloadUpdate,
+    CancelDownload,
+    SkipUpdate,
     InstallUpdate,
+    SetTheme(ThemeChoice),
+    SetStartupCheck(bool),
     Paste(Slot),
     StartScan,
     StopScan,
@@ -29,11 +36,11 @@ pub enum Slot {
 pub enum Page {
     Dns,
     Scanner,
-    Log,
+    Settings,
 }
 
 impl Page {
-    pub const ALL: [Self; 3] = [Self::Dns, Self::Scanner, Self::Log];
+    pub const ALL: [Self; 3] = [Self::Dns, Self::Scanner, Self::Settings];
 }
 
 pub enum Notice {
@@ -50,7 +57,10 @@ pub struct AppState {
     pub status: DnsStatus,
     pub notice: Option<Notice>,
     pub busy: bool,
-    pub update: Option<crate::update::Ready>,
+    pub updater: Updater,
+    pub settings: Settings,
+    /// The activity log is open on top of the settings.
+    pub showing_log: bool,
     pub current: Option<String>,
     /// Field and message of a rejected paste.
     pub paste_error: Option<(Slot, String)>,
@@ -68,7 +78,9 @@ impl Default for AppState {
             status: DnsStatus::default(),
             notice: None,
             busy: false,
-            update: None,
+            updater: Updater::default(),
+            settings: store::load_settings(),
+            showing_log: false,
             current: None,
             paste_error: None,
             page: Page::Dns,
@@ -81,6 +93,20 @@ impl AppState {
     pub fn config(&self) -> Result<DnsConfig, String> {
         let [primary, secondary] = &self.inputs[self.family as usize];
         DnsConfig::parse(self.family, primary, secondary)
+    }
+
+    /// The new version to offer in the header, unless the user skipped it.
+    pub fn offered_version(&self) -> Option<&str> {
+        let version = self.updater.pending_version()?;
+        let skipped = self.settings.skipped_version.as_deref() == Some(version);
+        (!skipped).then_some(version)
+    }
+
+    pub(super) fn save_settings(&mut self) {
+        if let Err(message) = store::save_settings(&self.settings) {
+            crate::journal::add(format!("Error: {message}"));
+            self.notice = Some(Notice::Error(message));
+        }
     }
 
     /// Fills an address field only if the text is an address of its family.

@@ -73,20 +73,20 @@ fn controls(ui: &mut Ui, scanner: &mut ScannerState, action: &mut Option<Action>
         let spacing = 2.0 * ui.spacing().item_spacing.x;
         let width = ui.available_width() - clear_width - add_width - spacing;
         let (label, fill, next) = if running {
-            ("Stop test", theme::DANGER, Action::StopScan)
+            ("Stop test", theme::colors().danger, Action::StopScan)
         } else if scanner.tested() {
-            ("Test again", theme::ACCENT, Action::StartScan)
+            ("Test again", theme::colors().accent, Action::StartScan)
         } else {
-            ("Start test", theme::ACCENT, Action::StartScan)
+            ("Start test", theme::colors().accent, Action::StartScan)
         };
         if widgets::button(ui, label, fill, width, count > 0) {
             *action = Some(next);
         }
         let clearable = !running && scanner.tested();
-        if widgets::button(ui, "Clear", theme::SURFACE, clear_width, clearable) {
+        if widgets::button(ui, "Clear", theme::colors().surface, clear_width, clearable) {
             scanner.clear_results();
         }
-        if widgets::button(ui, "Add", theme::SURFACE, add_width, !running) {
+        if widgets::button(ui, "Add", theme::colors().surface, add_width, !running) {
             scanner.adding = true;
             scanner.form.error = None;
         }
@@ -103,9 +103,9 @@ fn progress(ui: &mut Ui, scanner: &ScannerState) {
         .ctx()
         .animate_bool_with_time(id.with("on"), scanner.scan.is_some(), ANIM);
     let painter = ui.painter();
-    painter.rect_filled(rect, 2.0, theme::FIELD.gamma_multiply(visible));
+    painter.rect_filled(rect, 2.0, theme::colors().field.gamma_multiply(visible));
     let filled = Rect::from_min_size(rect.min, vec2(rect.width() * shown, rect.height()));
-    painter.rect_filled(filled, 2.0, theme::ACCENT.gamma_multiply(visible));
+    painter.rect_filled(filled, 2.0, theme::colors().accent.gamma_multiply(visible));
 }
 
 /// Drawn bottom-up: the first item here is the lowest on screen.
@@ -116,10 +116,10 @@ fn apply_bar(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
     let row = vec2(ui.available_width(), 38.0);
     ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
         let width = ui.available_width() - BEST_WIDTH - ui.spacing().item_spacing.x;
-        if widgets::button(ui, "Set selected", theme::ACCENT, width, ready) {
+        if widgets::button(ui, "Set selected", theme::colors().accent, width, ready) {
             *action = Some(Action::ApplySelected);
         }
-        let green = mix(theme::FIELD, theme::SUCCESS, 0.5);
+        let green = mix(theme::colors().field, theme::colors().success, 0.5);
         if widgets::button(ui, "Best", green, BEST_WIDTH, can_pick_best) {
             state.scanner.select_best();
         }
@@ -145,14 +145,14 @@ fn apply_bar(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
     let scanner = &state.scanner;
     if scanner.link.as_ref().is_some_and(|l| l.behind_vpn) {
         let note = "VPN is on: testing and setting your direct connection.";
-        ui.label(RichText::new(note).small().color(theme::WARNING));
+        ui.label(RichText::new(note).small().color(theme::colors().warning));
     }
     if scanner.looks_intercepted() {
         let note = "Replies are too fast: a program on this PC may be answering them.";
-        ui.label(RichText::new(note).small().color(theme::WARNING));
+        ui.label(RichText::new(note).small().color(theme::colors().warning));
     }
     if let Some(error) = &scanner.store_error {
-        ui.label(RichText::new(error).color(theme::DANGER));
+        ui.label(RichText::new(error).color(theme::colors().danger));
     }
 }
 
@@ -166,11 +166,11 @@ fn adapter_line(ui: &mut Ui, scanner: &ScannerState) {
         let font = FontId::proportional(13.0);
         line.append(text, 0.0, egui::TextFormat::simple(font, color));
     };
-    let accent = mix(theme::ACCENT, theme::MUTED, 0.35);
-    part("Test on: ", theme::MUTED);
+    let accent = mix(theme::colors().accent, theme::colors().muted, 0.35);
+    part("Test on: ", theme::colors().muted);
     part(&link.name, accent);
-    part("   |   ", theme::BORDER);
-    part("Set on: ", theme::MUTED);
+    part("   |   ", theme::colors().border);
+    part("Set on: ", theme::colors().muted);
     part(&link.name, accent);
     ui.add(egui::Label::new(line).truncate());
 }
@@ -226,21 +226,21 @@ fn details_height(provider: &Provider) -> f32 {
 /// The colour of an entry's dot and what it means.
 fn origin(kind: Kind) -> (Color32, &'static str) {
     match kind {
-        Kind::Builtin => (theme::ACCENT, "Built-in DNS, updated with the app"),
-        Kind::Own => (theme::SUCCESS, "Added by you, kept across updates"),
-        Kind::Automatic | Kind::Current => (theme::MUTED, "Your connection as it is now"),
+        Kind::Builtin => (theme::colors().accent, "Built-in DNS, updated with the app"),
+        Kind::Own => (theme::colors().success, "Added by you, kept across updates"),
+        Kind::Automatic | Kind::Current => (theme::colors().muted, "Your connection as it is now"),
     }
 }
 
 /// Ping and loss text with the colour that rates them.
 fn rating(quality: Quality) -> (String, Color32) {
     let Some(ping) = quality.ping_ms else {
-        return ("No response".to_owned(), theme::DANGER);
+        return ("No response".to_owned(), theme::colors().danger);
     };
     let color = match quality.grade() {
-        Grade::Good => theme::SUCCESS,
-        Grade::Fair => theme::WARNING,
-        Grade::Poor => theme::DANGER,
+        Grade::Good => theme::colors().success,
+        Grade::Fair => theme::colors().warning,
+        Grade::Poor => theme::colors().danger,
     };
     let loss = quality.loss_percent;
     (format!("{ping:.0} ms, {loss:.0}% loss"), color)
@@ -254,12 +254,12 @@ fn summary(provider: &Provider, choice: FamilyChoice, scanner: &ScannerState) ->
         } else {
             format!("No {}", choice.label())
         };
-        return (text, theme::MUTED);
+        return (text, theme::colors().muted);
     }
     match provider.measure(choice, &scanner.results) {
         Some(quality) => rating(quality),
-        None if scanner.scan.is_some() => ("Testing…".to_owned(), theme::MUTED),
-        None => ("Not tested".to_owned(), theme::MUTED),
+        None if scanner.scan.is_some() => ("Testing…".to_owned(), theme::colors().muted),
+        None => ("Not tested".to_owned(), theme::colors().muted),
     }
 }
 
@@ -291,13 +291,13 @@ fn row(
     } else {
         0.0
     };
-    let base = mix(theme::SURFACE, theme::ACCENT, on * 0.28);
-    let fill = mix(base, Color32::WHITE, hover * 0.06 + pressed);
+    let base = mix(theme::colors().surface, theme::colors().accent, on * 0.28);
+    let fill = mix(base, theme::colors().highlight, hover * 0.06 + pressed);
     ui.painter().rect_filled(rect, theme::RADIUS, fill);
     let border = if response.has_focus() {
-        theme::FOCUS
+        theme::colors().focus
     } else {
-        theme::ACCENT.gamma_multiply(on)
+        theme::colors().accent.gamma_multiply(on)
     };
     ui.painter()
         .rect_stroke(rect, theme::RADIUS, egui::Stroke::new(1.0_f32, border));
@@ -322,7 +322,7 @@ fn row(
             Align2::LEFT_CENTER,
             &provider.name,
             FontId::proportional(15.0),
-            theme::TEXT,
+            theme::colors().text,
         );
     // A larger target than the dot itself, so the tooltip is easy to reach.
     let target = Rect::from_center_size(dot, vec2(18.0, 18.0));
@@ -353,7 +353,13 @@ fn details(
     for address in provider.ipv4.iter().chain(&provider.ipv6) {
         let font = FontId::monospace(12.0);
         let at = pos2(rect.left() + 12.0, y);
-        painter.text(at, Align2::LEFT_CENTER, address, font, theme::MUTED);
+        painter.text(
+            at,
+            Align2::LEFT_CENTER,
+            address,
+            font,
+            theme::colors().muted,
+        );
         let stats = address.parse().ok().and_then(|ip| scanner.results.get(&ip));
         if let Some((text, color)) = stats.map(|s| rating(s.into())) {
             let at = pos2(rect.right() - 12.0, y);
@@ -376,9 +382,9 @@ fn details(
         "Remove"
     };
     let fill = if confirming {
-        theme::DANGER
+        theme::colors().danger
     } else {
-        theme::FIELD
+        theme::colors().field
     };
     let idle = scanner.scan.is_none();
     if widgets::compact_button(&mut child, label, fill, 150.0, idle) {

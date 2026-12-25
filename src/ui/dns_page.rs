@@ -12,7 +12,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
 }
 
 pub fn muted(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).color(theme::MUTED));
+    ui.label(RichText::new(text).color(theme::colors().muted));
 }
 
 fn adapter(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
@@ -26,7 +26,9 @@ fn adapter(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
                 0.0
             };
             let icon = include_image!("../../assets/refresh.svg");
-            if widgets::icon_button(ui, icon, "Refresh", theme::FIELD, angle) && !state.busy {
+            if widgets::icon_button(ui, icon, "Refresh", theme::colors().field, angle)
+                && !state.busy
+            {
                 *action = Some(Action::Refresh);
             }
         });
@@ -48,14 +50,14 @@ fn adapter(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
     for (label, servers) in [("IPv4", &state.status.v4), ("IPv6", &state.status.v6)] {
         if !servers.is_empty() {
             let text = format!("{label}: {}", servers.join(", "));
-            ui.label(RichText::new(text).color(theme::SUCCESS));
+            ui.label(RichText::new(text).color(theme::colors().success));
         }
     }
     let enabled = state.status.is_custom() && !state.busy;
     if widgets::button(
         ui,
         "Clear DNS",
-        theme::DANGER,
+        theme::colors().danger,
         ui.available_width(),
         enabled,
     ) {
@@ -91,7 +93,7 @@ fn editor(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
             .as_ref()
             .filter(|(slot, _)| *slot == Slot::Dns(i))
         {
-            ui.label(RichText::new(message).color(theme::DANGER));
+            ui.label(RichText::new(message).color(theme::colors().danger));
         }
     }
 
@@ -100,11 +102,17 @@ fn editor(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
         .iter()
         .any(|s| !s.is_empty());
     if let (true, Err(message)) = (typed, &validation) {
-        ui.label(RichText::new(message).color(theme::DANGER));
+        ui.label(RichText::new(message).color(theme::colors().danger));
     }
     ui.add_space(4.0);
     let ready = validation.is_ok() && state.selected.is_some() && !state.busy;
-    if widgets::button(ui, "Apply DNS", theme::ACCENT, ui.available_width(), ready) {
+    if widgets::button(
+        ui,
+        "Apply DNS",
+        theme::colors().accent,
+        ui.available_width(),
+        ready,
+    ) {
         *action = Some(Action::Apply);
     }
 }
@@ -112,8 +120,8 @@ fn editor(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
 pub fn feedback(ui: &mut Ui, state: &AppState) {
     if let Some(notice) = &state.notice {
         let (text, color) = match notice {
-            Notice::Success(t) => (t, theme::SUCCESS),
-            Notice::Error(t) => (t, theme::DANGER),
+            Notice::Success(t) => (t, theme::colors().success),
+            Notice::Error(t) => (t, theme::colors().danger),
         };
         ui.label(RichText::new(text).color(color));
     }

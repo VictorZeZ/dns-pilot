@@ -1,14 +1,15 @@
-use super::{dns_page, header, log_page, nav, pager, scanner_page, theme};
+use super::{dns_page, header, nav, pager, scanner_page, settings_page, theme};
 use crate::app::{Action, AppState, Page};
 use eframe::egui;
 
 /// Draws the window and returns what the user asked for, if anything.
 pub fn show(ctx: &egui::Context, state: &mut AppState) -> Option<Action> {
+    theme::sync(ctx);
     let mut action = None;
     let window = egui::Frame::none()
-        .fill(theme::BG)
+        .fill(theme::colors().bg)
         .rounding(14.0_f32)
-        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+        .stroke(egui::Stroke::new(1.0_f32, theme::colors().border))
         .shadow(egui::epaint::Shadow {
             offset: egui::vec2(0.0, 3.0),
             blur: 12.0,
@@ -34,7 +35,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) -> Option<Action> {
             |ui, i| match Page::ALL[i] {
                 Page::Dns => dns_page::show(ui, state, &mut action),
                 Page::Scanner => scanner_page::show(ui, state, &mut action),
-                Page::Log => log_page::show(ui),
+                Page::Settings => settings_page::show(ui, state, &mut action),
             },
         );
     });

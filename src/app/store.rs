@@ -1,12 +1,13 @@
 //! The two provider lists. The app's own list is compiled into the program, so
 //! every update replaces it and nobody can edit it. The user's entries live in
 //! their own file beside the app, which updates never touch.
-use crate::domain::{Kind, Provider};
+use crate::domain::{Kind, Provider, Settings};
 use serde::Deserialize;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 const PERSONAL: &str = "my-dns.json";
+const SETTINGS: &str = "settings.json";
 /// Earlier versions kept both lists together in this file.
 const LEGACY: &str = "dns-list.json";
 const BUILTIN: &str = include_str!("../../assets/dns-list.json");
@@ -41,9 +42,32 @@ pub fn save(providers: &[Provider]) -> Result<(), String> {
 /// Writes through a temporary file so a crash cannot leave half a list.
 fn save_in(dir: &Path, providers: &[Provider]) -> std::io::Result<()> {
     let own: Vec<&Provider> = providers.iter().filter(|p| p.kind == Kind::Own).collect();
-    let temp = dir.join("my-dns.tmp");
-    std::fs::write(&temp, serde_json::to_vec_pretty(&own)?)?;
-    std::fs::rename(temp, dir.join(PERSONAL))
+    write(dir, PERSONAL, &own)
+}
+
+fn write<T: serde::Serialize>(dir: &Path, file: &str, value: &T) -> std::io::Result<()> {
+    let temp = dir.join(file).with_extension("tmp");
+    std::fs::write(&temp, serde_json::to_vec_pretty(value)?)?;
+    std::fs::rename(temp, dir.join(file))
+}
+
+/// Preferences are easy to set again, so a bad file only means defaults.
+pub fn load_settings() -> Settings {
+    let stored = folder()
+        .map_err(|e| format!("Could not locate {SETTINGS}: {e}"))
+        .and_then(|dir| read(&dir, SETTINGS));
+    stored
+        .unwrap_or_else(|e| {
+            crate::journal::add(format!("Error: {e}"));
+            None
+        })
+        .unwrap_or_default()
+}
+
+pub fn save_settings(settings: &Settings) -> Result<(), String> {
+    folder()
+        .and_then(|dir| write(&dir, SETTINGS, settings))
+        .map_err(|e| format!("Could not save {SETTINGS}: {e}"))
 }
 
 /// None when the file does not exist.

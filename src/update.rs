@@ -1,44 +1,116 @@
 //! Finds, downloads, verifies and launches newer releases from GitHub.
-use crate::journal;
+//! Nothing is downloaded or installed unless the user asks for it.
+use crate::domain::Progress;
 use eframe::egui;
 use sha2::{Digest, Sha256};
+use std::error::Error;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 /// "owner/name", filled in by GitHub Actions. Local builds have no updater.
 pub const REPOSITORY: Option<&str> = option_env!("GITHUB_REPOSITORY");
 
-pub struct Ready {
+const MAX_INSTALLER: u64 = 100 << 20;
+const CHUNK: usize = 64 * 1024;
+
+type Outcome<T> = Result<T, Box<dyn Error + Send + Sync>>;
+
+/// A newer release that can be downloaded.
+#[derive(Debug, Clone)]
+pub struct Release {
     pub version: String,
-    installer: PathBuf,
+    url: String,
+    digest: String,
+    size: u64,
 }
 
-impl Ready {
+/// A downloaded and verified installer.
+pub struct Installer {
+    pub version: String,
+    path: PathBuf,
+}
+
+impl Installer {
     /// Starts the installer, which replaces this version and reopens the app.
-    pub fn install(&self) -> std::io::Result<()> {
-        Command::new(&self.installer)
+    pub fn run(&self) -> std::io::Result<()> {
+        Command::new(&self.path)
             .args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RELAUNCH=1"])
             .spawn()
             .map(drop)
     }
 }
 
-pub fn start(ctx: egui::Context) -> mpsc::Receiver<Option<Ready>> {
+pub enum DownloadEvent {
+    Progress(Progress),
+    Done(Result<Installer, String>),
+}
+
+/// A running download. Dropping it cancels it.
+pub struct Download {
+    pub events: mpsc::Receiver<DownloadEvent>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Drop for Download {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Stored beside the app (Program Files): only administrators can tamper with it.
+fn folder() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    Ok(exe.parent().unwrap_or(Path::new(".")).join("updates"))
+}
+
+/// Removes installers left over from earlier runs.
+pub fn cleanup() {
+    if let Ok(folder) = folder() {
+        // Usually there is nothing to remove.
+        let _ = std::fs::remove_dir_all(folder);
+    }
+}
+
+/// Looks for a newer release; `Ok(None)` means this one is the latest.
+pub fn check(
+    ctx: egui::Context,
+    repo: &'static str,
+) -> mpsc::Receiver<Result<Option<Release>, String>> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let ready = REPOSITORY.and_then(|repo| {
-            fetch(repo).unwrap_or_else(|e| {
-                journal::add(format!("Update check failed: Error: {e}"));
-                None
-            })
-        });
-        let _ = tx.send(ready);
+        // A send error only means nobody is waiting any more.
+        let _ = tx.send(latest(repo).map_err(|e| e.to_string()));
         ctx.request_repaint();
     });
     rx
+}
+
+pub fn download(ctx: egui::Context, release: Release) -> Download {
+    let (tx, events) = mpsc::channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let shared = cancel.clone();
+    std::thread::spawn(move || {
+        let report = |progress| {
+            let _ = tx.send(DownloadEvent::Progress(progress));
+            ctx.request_repaint();
+        };
+        let result = fetch(&release, &shared, report).map_err(|e| e.to_string());
+        let _ = tx.send(DownloadEvent::Done(result));
+        ctx.request_repaint();
+    });
+    Download { events, cancel }
+}
+
+fn agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(30))
+        .user_agent("dns-pilot")
+        .build()
 }
 
 fn parse(version: &str) -> Option<[u32; 3]> {
@@ -49,19 +121,8 @@ fn parse(version: &str) -> Option<[u32; 3]> {
     Some([parts.next()??, parts.next()??, parts.next()??])
 }
 
-fn fetch(repo: &str) -> Result<Option<Ready>, Box<dyn std::error::Error>> {
-    // Stored beside the app (Program Files): only administrators can tamper with it.
-    let exe = std::env::current_exe()?;
-    let folder = exe.parent().unwrap_or(Path::new(".")).join("updates");
-    // Removes installers left over from earlier updates.
-    let _ = std::fs::remove_dir_all(&folder);
-
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(10))
-        .timeout_read(Duration::from_secs(30))
-        .user_agent("dns-pilot")
-        .build();
-    let release: serde_json::Value = agent
+fn latest(repo: &str) -> Outcome<Option<Release>> {
+    let release: serde_json::Value = agent()
         .get(&format!(
             "https://api.github.com/repos/{repo}/releases/latest"
         ))
@@ -71,11 +132,10 @@ fn fetch(repo: &str) -> Result<Option<Ready>, Box<dyn std::error::Error>> {
     let tag = release["tag_name"].as_str().ok_or("release has no tag")?;
     let latest = parse(tag).ok_or("unreadable release version")?;
     if Some(latest) <= parse(env!("CARGO_PKG_VERSION")) {
-        journal::add("DNS Pilot is up to date");
         return Ok(None);
     }
     let version = latest.map(|n| n.to_string()).join(".");
-    let name = format!("DNSPilot-Setup-{version}.exe");
+    let name = file_name(&version);
     let asset = release["assets"]
         .as_array()
         .and_then(|list| list.iter().find(|a| a["name"] == name.as_str()))
@@ -83,26 +143,61 @@ fn fetch(repo: &str) -> Result<Option<Ready>, Box<dyn std::error::Error>> {
     let url = asset["browser_download_url"]
         .as_str()
         .ok_or("installer has no link")?;
-    let expected = asset["digest"]
+    let digest = asset["digest"]
         .as_str()
         .ok_or("installer has no checksum")?;
+    let size = asset["size"]
+        .as_u64()
+        .filter(|size| (1..=MAX_INSTALLER).contains(size))
+        .ok_or("installer has an unexpected size")?;
+    Ok(Some(Release {
+        url: url.to_owned(),
+        digest: digest.to_owned(),
+        size,
+        version,
+    }))
+}
 
-    journal::add(format!("Downloading version {version}"));
-    let mut bytes = Vec::new();
-    agent
-        .get(url)
+fn file_name(version: &str) -> String {
+    format!("DNSPilot-Setup-{version}.exe")
+}
+
+/// Kept in memory until verified, so a cancelled or bad file never reaches disk.
+fn fetch(release: &Release, cancel: &AtomicBool, report: impl Fn(Progress)) -> Outcome<Installer> {
+    let mut reader = agent()
+        .get(&release.url)
         .call()?
         .into_reader()
-        .take(100 << 20)
-        .read_to_end(&mut bytes)?;
-    if format!("sha256:{:x}", Sha256::digest(&bytes)) != expected {
+        .take(release.size + 1);
+    let mut bytes = Vec::new();
+    let mut chunk = vec![0; CHUNK];
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".into());
+        }
+        let length = reader.read(&mut chunk)?;
+        if length == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&chunk[..length]);
+        report(Progress {
+            done: bytes.len() as u64,
+            total: release.size,
+        });
+    }
+    if bytes.len() as u64 != release.size
+        || format!("sha256:{:x}", Sha256::digest(&bytes)) != release.digest
+    {
         return Err("downloaded file failed verification".into());
     }
+    let folder = folder()?;
     std::fs::create_dir_all(&folder)?;
-    let installer = folder.join(name);
-    std::fs::write(&installer, bytes)?;
-    journal::add(format!("Version {version} is ready to install"));
-    Ok(Some(Ready { version, installer }))
+    let path = folder.join(file_name(&release.version));
+    std::fs::write(&path, bytes)?;
+    Ok(Installer {
+        version: release.version.clone(),
+        path,
+    })
 }
 
 #[cfg(test)]

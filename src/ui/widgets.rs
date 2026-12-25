@@ -17,7 +17,7 @@ fn text(ui: &Ui, pos: egui::Pos2, align: Align2, value: &str, color: Color32) {
 
 pub fn card(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
     egui::Frame::none()
-        .fill(theme::SURFACE)
+        .fill(theme::colors().surface)
         .rounding(theme::CARD_RADIUS)
         .inner_margin(16.0_f32)
         .show(ui, |ui| {
@@ -47,7 +47,8 @@ fn sized_button(ui: &mut Ui, label: &str, fill: Color32, size: egui::Vec2, enabl
     let ctx = ui.ctx();
     let hover = ctx.animate_bool_with_time(response.id, enabled && response.hovered(), HOVER);
     let on = ctx.animate_bool_with_time(response.id.with("on"), enabled, ANIM);
-    let color = mix(mix(theme::FIELD, fill, on), Color32::WHITE, hover * 0.14);
+    let colors = theme::colors();
+    let color = mix(mix(colors.field, fill, on), colors.highlight, hover * 0.14);
     let shape = if response.is_pointer_button_down_on() {
         rect.shrink(1.5)
     } else {
@@ -55,16 +56,17 @@ fn sized_button(ui: &mut Ui, label: &str, fill: Color32, size: egui::Vec2, enabl
     };
     ui.painter().rect_filled(shape, theme::RADIUS, color);
     if response.has_focus() {
-        ui.painter()
-            .rect_stroke(shape, theme::RADIUS, Stroke::new(1.5_f32, theme::FOCUS));
+        ui.painter().rect_stroke(
+            shape,
+            theme::RADIUS,
+            Stroke::new(1.5_f32, theme::colors().focus),
+        );
     }
-    text(
-        ui,
-        rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        mix(theme::MUTED, theme::TEXT, on),
-    );
+    // Compact buttons get smaller text to match.
+    let font = FontId::proportional(if size.y < 38.0 { 13.0 } else { 15.0 });
+    let ink = mix(colors.muted, theme::on(fill), on);
+    ui.painter()
+        .text(rect.center(), Align2::CENTER_CENTER, label, font, ink);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     response.clicked()
 }
@@ -84,7 +86,7 @@ pub fn icon_button(
     ui.painter()
         .rect_filled(rect, theme::RADIUS, hover_fill.gamma_multiply(t));
     Image::new(icon)
-        .tint(mix(theme::MUTED, theme::TEXT, t))
+        .tint(mix(theme::colors().muted, theme::colors().text, t))
         .rotate(angle, egui::Vec2::splat(0.5))
         .paint_at(ui, Rect::from_center_size(rect.center(), vec2(18.0, 18.0)));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
@@ -121,7 +123,7 @@ pub fn segmented(ui: &mut Ui, segments: &[Segment], selected: usize) -> Option<u
     let size = vec2(ui.available_width(), height);
     let (rect, base) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter()
-        .rect_filled(rect, theme::CARD_RADIUS - 2.0, theme::FIELD);
+        .rect_filled(rect, theme::CARD_RADIUS - 2.0, theme::colors().field);
     let width = rect.width() / segments.len() as f32;
     let pos = ui
         .ctx()
@@ -130,9 +132,9 @@ pub fn segmented(ui: &mut Ui, segments: &[Segment], selected: usize) -> Option<u
         Rect::from_min_size(rect.min + vec2(x * width, 0.0), vec2(width, height)).shrink(3.0)
     };
     let fill = if ui.is_enabled() {
-        theme::ACCENT
+        theme::colors().accent
     } else {
-        theme::SURFACE
+        theme::colors().surface
     };
     ui.painter().rect_filled(part(pos), theme::RADIUS, fill);
     let mut clicked = None;
@@ -147,22 +149,24 @@ pub fn segmented(ui: &mut Ui, segments: &[Segment], selected: usize) -> Option<u
         let pressed = live && response.is_pointer_button_down_on();
         let shade = if pressed { 28.0 } else { t * 14.0 };
         ui.painter()
-            .rect_filled(r, theme::RADIUS, Color32::from_white_alpha(shade as u8));
+            .rect_filled(r, theme::RADIUS, theme::shade(shade));
         if response.has_focus() {
-            let stroke = Stroke::new(1.5_f32, theme::FOCUS);
+            let stroke = Stroke::new(1.5_f32, theme::colors().focus);
             ui.painter().rect_stroke(r, theme::RADIUS, stroke);
         }
         let color = if enabled {
-            theme::TEXT
+            // Turns white as the sliding highlight arrives underneath.
+            let under = (1.0 - (pos - i as f32).abs()).max(0.0);
+            mix(theme::colors().text, theme::on(fill), under)
         } else {
-            mix(theme::FIELD, theme::MUTED, 0.5)
+            mix(theme::colors().field, theme::colors().muted, 0.5)
         };
         if let Some(hint) = &segment.hint {
             let above = r.center() - vec2(0.0, 7.0);
             text(ui, above, Align2::CENTER_CENTER, segment.label, color);
             let below = r.center() + vec2(0.0, 11.0);
             let small = FontId::proportional(11.0);
-            let tint = mix(color, theme::MUTED, 0.3);
+            let tint = mix(color, theme::colors().muted, 0.3);
             ui.painter()
                 .text(below, Align2::CENTER_CENTER, hint, small, tint);
         } else {
@@ -181,12 +185,59 @@ pub fn segmented(ui: &mut Ui, segments: &[Segment], selected: usize) -> Option<u
     clicked
 }
 
+/// A labelled on/off row; returns true when clicked.
+pub fn switch(ui: &mut Ui, label: &str, on: bool) -> bool {
+    let size = vec2(ui.available_width(), 30.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let response = clickable(response, true);
+    let colors = theme::colors();
+    let ctx = ui.ctx();
+    let hover = ctx.animate_bool_with_time(response.id, response.hovered(), HOVER);
+    let t = ctx.animate_bool_with_time(response.id.with("on"), on, ANIM);
+    let pressed = response.is_pointer_button_down_on();
+    let track = Rect::from_center_size(rect.right_center() - vec2(20.0, 0.0), vec2(38.0, 22.0));
+    let off = mix(colors.field, colors.muted, 0.35);
+    let fill = mix(mix(off, colors.accent, t), colors.highlight, hover * 0.14);
+    ui.painter().rect_filled(track, track.height() / 2.0, fill);
+    let knob = egui::pos2(
+        egui::lerp(track.left() + 11.0..=track.right() - 11.0, t),
+        track.center().y,
+    );
+    let radius = if pressed { 7.0 } else { 8.0 };
+    ui.painter().circle_filled(knob, radius, Color32::WHITE);
+    if response.has_focus() {
+        let stroke = Stroke::new(1.5_f32, colors.focus);
+        ui.painter().rect_stroke(rect, theme::RADIUS, stroke);
+    }
+    text(
+        ui,
+        rect.left_center(),
+        Align2::LEFT_CENTER,
+        label,
+        colors.text,
+    );
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, label));
+    response.clicked()
+}
+
+pub fn progress_bar(ui: &mut Ui, fraction: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());
+    let colors = theme::colors();
+    let id = ui.id().with("download");
+    let shown = ui.ctx().animate_value_with_time(id, fraction, theme::PAGE);
+    ui.painter().rect_filled(rect, 4.0, colors.field);
+    let filled = Rect::from_min_size(rect.min, vec2(rect.width() * shown, rect.height()));
+    ui.painter().rect_filled(filled, 4.0, colors.accent);
+}
+
 /// A text box with its paste button inside, at the right edge.
 pub fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) -> (bool, bool) {
-    let label = ui.label(egui::RichText::new(label).color(theme::MUTED));
+    let label = ui.label(egui::RichText::new(label).color(theme::colors().muted));
     // One fixed rectangle, so the row can never stretch the card around it.
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
-    ui.painter().rect_filled(rect, theme::RADIUS, theme::FIELD);
+    ui.painter()
+        .rect_filled(rect, theme::RADIUS, theme::colors().field);
     let button = Rect::from_center_size(rect.right_center() - vec2(22.0, 0.0), vec2(36.0, 36.0));
     let text_rect = Rect::from_min_max(
         rect.min + vec2(12.0, 0.0),
@@ -207,15 +258,19 @@ pub fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) -> (bool,
         .labelled_by(label.id);
     let mut corner = inside.new_child(egui::UiBuilder::new().max_rect(button));
     let icon = egui::include_image!("../../assets/paste.svg");
-    let paste = icon_button(&mut corner, icon, "Paste", theme::SURFACE, 0.0);
+    let paste = icon_button(&mut corner, icon, "Paste", theme::colors().surface, 0.0);
 
     let ctx = ui.ctx();
     let hover =
         ctx.animate_bool_with_time(edit.id.with("hover"), ui.rect_contains_pointer(rect), HOVER);
     let focus = ctx.animate_bool_with_time(edit.id.with("focus"), edit.has_focus(), ANIM);
     let color = mix(
-        mix(theme::SURFACE, theme::ACCENT, hover * 0.55),
-        theme::ACCENT,
+        mix(
+            theme::colors().surface,
+            theme::colors().accent,
+            hover * 0.55,
+        ),
+        theme::colors().accent,
         focus,
     );
     ui.painter()
@@ -236,19 +291,28 @@ fn row(
         .ctx()
         .animate_bool_with_time(id, response.hovered(), HOVER);
     let base = if active {
-        mix(theme::FIELD, theme::ACCENT, 0.35)
+        mix(theme::colors().field, theme::colors().accent, 0.35)
     } else {
-        theme::FIELD
+        theme::colors().field
     };
-    ui.painter()
-        .rect_filled(rect, theme::RADIUS, mix(base, theme::ACCENT, t * 0.5));
+    ui.painter().rect_filled(
+        rect,
+        theme::RADIUS,
+        mix(base, theme::colors().accent, t * 0.5),
+    );
     let reserved = vec2(if current { 100.0 } else { 34.0 }, 0.0);
     let inside = ui
         .painter()
         .with_clip_rect(Rect::from_min_max(rect.min, rect.max - reserved));
     if current {
         let at = rect.right_center() - vec2(36.0, 0.0);
-        text(ui, at, Align2::RIGHT_CENTER, "current", theme::SUCCESS);
+        text(
+            ui,
+            at,
+            Align2::RIGHT_CENTER,
+            "current",
+            theme::colors().success,
+        );
     }
     let pos = rect.left_center() + vec2(12.0, 0.0);
     inside.text(
@@ -256,7 +320,7 @@ fn row(
         Align2::LEFT_CENTER,
         label,
         FontId::proportional(15.0),
-        theme::TEXT,
+        theme::colors().text,
     );
     response
 }
@@ -286,7 +350,7 @@ pub fn dropdown(
     }
     let t = ui.ctx().animate_bool_with_time(id.with("open"), open, ANIM);
     Image::new(egui::include_image!("../../assets/chevron.svg"))
-        .tint(theme::MUTED)
+        .tint(theme::colors().muted)
         .rotate(t * std::f32::consts::PI, egui::Vec2::splat(0.5))
         .paint_at(
             ui,

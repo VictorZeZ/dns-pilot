@@ -1,27 +1,28 @@
+use super::settings_page::title;
 use super::{theme, widgets};
 use crate::journal;
 use eframe::egui::{self, RichText, Ui};
 
-pub fn show(ui: &mut Ui) {
+pub fn show(ui: &mut Ui, open: &mut bool) {
     let lines = journal::lines();
-    ui.label(
-        RichText::new("Activity log")
-            .size(20.0)
-            .strong()
-            .color(theme::TEXT),
-    );
-    ui.label(RichText::new(concat!("Version ", env!("CARGO_PKG_VERSION"))).color(theme::MUTED));
-    if let Some(repo) = crate::update::REPOSITORY {
-        ui.hyperlink_to(
-            "Download from GitHub",
-            format!("https://github.com/{repo}/releases/latest"),
-        );
-    }
     ui.horizontal(|ui| {
-        if widgets::button(ui, "Copy", theme::SURFACE, 90.0, !lines.is_empty()) {
+        let back = egui::include_image!("../../assets/back.svg");
+        if widgets::icon_button(ui, back, "Back", theme::colors().surface, 0.0) {
+            *open = false;
+        }
+        title(ui, "Activity log");
+    });
+    ui.horizontal(|ui| {
+        if widgets::button(ui, "Copy", theme::colors().surface, 90.0, !lines.is_empty()) {
             ui.output_mut(|o| o.copied_text = lines.join("\n"));
         }
-        if widgets::button(ui, "Clear log", theme::SURFACE, 100.0, !lines.is_empty()) {
+        if widgets::button(
+            ui,
+            "Clear log",
+            theme::colors().surface,
+            100.0,
+            !lines.is_empty(),
+        ) {
             journal::clear();
         }
     });
@@ -31,9 +32,9 @@ pub fn show(ui: &mut Ui) {
         .show(ui, |ui| {
             for line in &lines {
                 let color = if line.contains("Error:") {
-                    theme::DANGER
+                    theme::colors().danger
                 } else {
-                    theme::MUTED
+                    theme::colors().muted
                 };
                 ui.label(RichText::new(line).monospace().color(color));
             }

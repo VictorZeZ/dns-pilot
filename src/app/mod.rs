@@ -2,11 +2,13 @@ mod scan;
 mod scanner;
 mod state;
 mod store;
+mod updater;
 mod worker;
 
 use scanner::Plan;
 pub use scanner::ScannerState;
 pub use state::{Action, AppState, Notice, Page, Slot};
+pub use updater::UpdateStatus;
 
 use crate::platform::DnsBackend;
 use eframe::egui;
@@ -17,7 +19,6 @@ pub struct DnsApp {
     state: AppState,
     backend: Arc<dyn DnsBackend>,
     pending: Option<mpsc::Receiver<Outcome>>,
-    update_check: mpsc::Receiver<Option<crate::update::Ready>>,
 }
 
 impl DnsApp {
@@ -26,26 +27,40 @@ impl DnsApp {
             state: AppState::default(),
             backend,
             pending: None,
-            update_check: crate::update::start(ctx.clone()),
         };
+        ctx.set_theme(crate::ui::theme::preference(app.state.settings.theme));
+        crate::update::cleanup();
+        if app.state.settings.check_on_startup {
+            app.state.updater.check(&ctx);
+        }
         app.dispatch(&ctx, Action::Refresh);
         app
     }
 
     fn dispatch(&mut self, ctx: &egui::Context, action: Action) {
         let job = match action {
-            Action::InstallUpdate => {
-                let Some(update) = &self.state.update else {
-                    return;
-                };
-                match update.install() {
-                    Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-                    Err(e) => {
-                        let message = format!("Could not start the update: {e}");
-                        self.state.notice = Some(Notice::Error(message));
-                    }
-                }
-                return;
+            Action::CheckUpdate => return self.state.updater.check(ctx),
+            Action::DownloadUpdate => {
+                // The progress is on the settings page, wherever this was asked from.
+                self.state.page = Page::Settings;
+                self.state.showing_log = false;
+                return self.state.updater.download(ctx);
+            }
+            Action::CancelDownload => return self.state.updater.cancel(),
+            Action::SkipUpdate => {
+                let version = self.state.updater.pending_version().map(str::to_owned);
+                self.state.settings.skipped_version = version;
+                return self.state.save_settings();
+            }
+            Action::InstallUpdate => return self.install_update(ctx),
+            Action::SetTheme(theme) => {
+                ctx.set_theme(crate::ui::theme::preference(theme));
+                self.state.settings.theme = theme;
+                return self.state.save_settings();
+            }
+            Action::SetStartupCheck(on) => {
+                self.state.settings.check_on_startup = on;
+                return self.state.save_settings();
             }
             Action::Paste(slot) => {
                 let text = arboard::Clipboard::new().and_then(|mut c| c.get_text());
@@ -90,6 +105,21 @@ impl DnsApp {
         ));
     }
 
+    fn install_update(&mut self, ctx: &egui::Context) {
+        let UpdateStatus::Ready(installer) = &self.state.updater.status else {
+            return;
+        };
+        match installer.run() {
+            Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Err(e) => {
+                let message = format!("Could not start the update: {e}");
+                crate::journal::add(format!("Error: {message}"));
+                self.state.page = Page::Settings;
+                self.state.notice = Some(Notice::Error(message));
+            }
+        }
+    }
+
     fn start_scan(&mut self, ctx: &egui::Context) {
         let scanner = &mut self.state.scanner;
         let targets = scanner.targets();
@@ -105,9 +135,7 @@ impl DnsApp {
         if self.state.scanner.poll() {
             crate::journal::add("Test finished");
         }
-        if let Ok(Some(ready)) = self.update_check.try_recv() {
-            self.state.update = Some(ready);
-        }
+        self.state.updater.poll();
         let Some(rx) = &self.pending else { return };
         match rx.try_recv() {
             Ok(outcome) => self.state.absorb(outcome),

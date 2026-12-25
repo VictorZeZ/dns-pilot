@@ -9,22 +9,22 @@ pub fn show(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
         RichText::new("Add a DNS")
             .size(20.0)
             .strong()
-            .color(theme::TEXT),
+            .color(theme::colors().text),
     );
     egui::ScrollArea::vertical().show(ui, |ui| {
         widgets::card(ui, |ui| fields(ui, state, action));
         if let Some(error) = &state.scanner.form.error {
-            ui.label(RichText::new(&error.message).color(theme::DANGER));
+            ui.label(RichText::new(&error.message).color(theme::colors().danger));
         }
         ui.horizontal(|ui| {
             let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
-            if widgets::button(ui, "Cancel", theme::SURFACE, width, true) {
+            if widgets::button(ui, "Cancel", theme::colors().surface, width, true) {
                 state.scanner.adding = false;
             }
             let form = &state.scanner.form;
             let filled = form.inputs.iter().flatten().any(|s| !s.trim().is_empty());
             let ready = !form.name.trim().is_empty() && filled;
-            if widgets::button(ui, "Save", theme::ACCENT, width, ready) {
+            if widgets::button(ui, "Save", theme::colors().accent, width, ready) {
                 *action = Some(Action::AddProvider);
             }
         });
@@ -53,7 +53,7 @@ fn fields(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
     ui.label(
         RichText::new("Fill IPv4, IPv6 or both.")
             .small()
-            .color(theme::MUTED),
+            .color(theme::colors().muted),
     );
     if changed {
         state.scanner.form.error = None;
@@ -80,7 +80,7 @@ fn field(
         *action = Some(Action::Paste(slot));
     }
     if let Some((_, message)) = state.paste_error.as_ref().filter(|(s, _)| *s == slot) {
-        ui.label(RichText::new(message).color(theme::DANGER));
+        ui.label(RichText::new(message).color(theme::colors().danger));
     }
     changed
 }

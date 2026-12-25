@@ -1,5 +1,5 @@
 use super::{theme, widgets};
-use crate::app::{Action, AppState};
+use crate::app::{Action, AppState, UpdateStatus};
 use eframe::egui::{
     self, Align, Image, Layout, Rounding, Sense, Ui, ViewportCommand, include_image,
 };
@@ -14,7 +14,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
         se: 0.0,
     };
     let frame = egui::Frame::none()
-        .fill(theme::SURFACE)
+        .fill(theme::colors().surface)
         .rounding(top)
         .inner_margin(egui::Margin::symmetric(12.0, 8.0));
     frame.show(ui, |ui| {
@@ -32,34 +32,61 @@ pub fn show(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
             ui.set_height(36.0);
             ui.add(
                 Image::new(include_image!("../../assets/logo.svg"))
-                    .tint(theme::ACCENT)
+                    .tint(theme::colors().accent)
                     .fit_to_exact_size(egui::vec2(22.0, 22.0)),
             );
             ui.add(
-                egui::Label::new(egui::RichText::new("DNS Pilot").strong().color(theme::TEXT))
-                    .selectable(false),
+                egui::Label::new(
+                    egui::RichText::new("DNS Pilot")
+                        .strong()
+                        .color(theme::colors().text),
+                )
+                .selectable(false),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let close = include_image!("../../assets/close.svg");
-                if widgets::icon_button(ui, close, "Close", theme::DANGER, 0.0) {
+                if widgets::icon_button(ui, close, "Close", theme::colors().danger, 0.0) {
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
                 let minimize = include_image!("../../assets/minimize.svg");
-                if widgets::icon_button(ui, minimize, "Minimize", theme::FIELD, 0.0) {
+                if widgets::icon_button(ui, minimize, "Minimize", theme::colors().field, 0.0) {
                     ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
                 }
-                if let Some(update) = &state.update {
-                    let hint = format!("Install version {} and restart", update.version);
-                    let ready = !state.busy;
-                    ui.scope(|ui| {
-                        if widgets::button(ui, "Update", theme::ACCENT, 76.0, ready) {
-                            *action = Some(Action::InstallUpdate);
-                        }
-                    })
-                    .response
-                    .on_hover_text(hint);
-                }
+                update_offer(ui, state, action);
             });
         });
     });
+}
+
+/// The two small buttons shown while a new version waits for a decision.
+/// Laid out right to left, so "Skip" comes first.
+fn update_offer(ui: &mut Ui, state: &AppState, action: &mut Option<Action>) {
+    let Some(version) = state.offered_version() else {
+        return;
+    };
+    let ready = matches!(state.updater.status, UpdateStatus::Ready(_));
+    let (label, next, hint) = if ready {
+        let hint = format!("Install version {version} and restart");
+        ("Install", Action::InstallUpdate, hint)
+    } else {
+        let hint = format!("Download version {version}");
+        ("Update", Action::DownloadUpdate, hint)
+    };
+    ui.add_space(4.0);
+    let colors = theme::colors();
+    ui.scope(|ui| {
+        if widgets::compact_button(ui, "Skip", colors.field, 46.0, true) {
+            *action = Some(Action::SkipUpdate);
+        }
+    })
+    .response
+    .on_hover_text("Hide until a newer version");
+    ui.scope(|ui| {
+        let enabled = !ready || !state.busy;
+        if widgets::compact_button(ui, label, colors.accent, 64.0, enabled) {
+            *action = Some(next);
+        }
+    })
+    .response
+    .on_hover_text(hint);
 }
