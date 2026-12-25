@@ -14,19 +14,18 @@ pub struct Provider {
     pub ipv4: Vec<String>,
     #[serde(default)]
     pub ipv6: Vec<String>,
-    /// Shipped with the app, so updates may replace it. Anything else in the
-    /// file is the user's and is never touched.
-    #[serde(default)]
-    pub builtin: bool,
     #[serde(skip)]
     pub kind: Kind,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+/// Where an entry comes from. Never stored: the file it was read from tells.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Kind {
-    /// An entry of the saved list.
+    /// Part of the app's own list.
+    Builtin,
+    /// Added by the user.
     #[default]
-    Listed,
+    Own,
     /// The connection with no DNS set by hand.
     Automatic,
     /// Whatever is set by hand right now.
@@ -96,8 +95,7 @@ impl Provider {
             name: name.to_owned(),
             ipv4: parse(IpFamily::V4, ipv4)?,
             ipv6: parse(IpFamily::V6, ipv6)?,
-            builtin: false,
-            kind: Kind::Listed,
+            kind: Kind::Own,
         };
         if provider.ipv4.is_empty() && provider.ipv6.is_empty() {
             return Err(fail(None, "Enter at least one IPv4 or IPv6 address."));
@@ -113,14 +111,8 @@ impl Provider {
             name: name.to_owned(),
             ipv4: texts(ipv4),
             ipv6: texts(ipv6),
-            builtin: false,
             kind,
         }
-    }
-
-    /// Added by the user, so it can be removed.
-    pub fn is_own(&self) -> bool {
-        self.kind == Kind::Listed && !self.builtin
     }
 
     fn texts(&self, family: IpFamily) -> &[String] {
@@ -203,19 +195,6 @@ fn combine(parts: impl Iterator<Item = (f32, Quality)>) -> Option<Quality> {
     })
 }
 
-/// Fresh built-ins plus the user's own entries, so updates can add, correct and
-/// retire providers without losing anything the user added.
-pub fn merge(builtin: Vec<Provider>, saved: Vec<Provider>) -> Vec<Provider> {
-    let own: Vec<Provider> = saved.into_iter().filter(|s| !s.builtin).collect();
-    let mut list: Vec<Provider> = builtin
-        .into_iter()
-        .filter(|b| !own.iter().any(|o| same_name(&o.name, &b.name)))
-        .map(|b| Provider { builtin: true, ..b })
-        .collect();
-    list.extend(own);
-    list
-}
-
 pub fn same_name(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
@@ -230,13 +209,6 @@ mod tests {
 
     fn named(name: &str, v4: &str) -> Provider {
         Provider::custom(name, &pair(v4, ""), &pair("", "")).unwrap()
-    }
-
-    fn shipped(name: &str, v4: &str) -> Provider {
-        Provider {
-            builtin: true,
-            ..named(name, v4)
-        }
     }
 
     #[test]
@@ -256,17 +228,5 @@ mod tests {
             Some(FamilyChoice::V4)
         );
         assert!(!v4_only.supports(FamilyChoice::V6));
-    }
-
-    #[test]
-    fn merge_keeps_user_entries_and_refreshes_builtins() {
-        let saved = vec![
-            shipped("Google", "8.8.4.4"),
-            shipped("Retired", "4.4.4.4"),
-            named("Mine", "9.9.9.9"),
-        ];
-        let list = merge(vec![named("Google", "8.8.8.8")], saved);
-        let expected = vec![shipped("Google", "8.8.8.8"), named("Mine", "9.9.9.9")];
-        assert_eq!(list, expected);
     }
 }

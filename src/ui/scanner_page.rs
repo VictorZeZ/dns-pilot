@@ -12,6 +12,7 @@ use eframe::egui::{
 const ROW: f32 = 48.0;
 const DETAIL: f32 = 20.0;
 const GAP: f32 = 6.0;
+const DOT_RADIUS: f32 = 4.0;
 const BEST_WIDTH: f32 = 70.0;
 
 pub fn show(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
@@ -185,8 +186,8 @@ fn list(
     let extras: Vec<f32> = order
         .iter()
         .map(|p| {
-            let open = scanner.selected.as_ref() == Some(&p.name);
-            let id = egui::Id::new(("open", &p.name));
+            let open = scanner.is_selected(p);
+            let id = egui::Id::new(("open", p.kind == Kind::Own, &p.name));
             ctx.animate_bool_with_time(id, open, ANIM) * details_height(p)
         })
         .collect();
@@ -196,7 +197,13 @@ fn list(
     for (rank, (provider, extra)) in order.iter().zip(extras).enumerate() {
         // Each family keeps its own positions: switching slides whole lists,
         // and rows only glide when a finished test re-ranks them.
-        let slot = egui::Id::new(("rank", choice.label(), scanner.generation, &provider.name));
+        let slot = egui::Id::new((
+            "rank",
+            choice.label(),
+            scanner.generation,
+            provider.kind == Kind::Own,
+            &provider.name,
+        ));
         let y = ctx.animate_value_with_time(slot, rank as f32 * (ROW + GAP), theme::PAGE) + above;
         above += extra;
         let rect = Rect::from_min_size(area.min + vec2(0.0, y), vec2(area.width(), ROW + extra));
@@ -208,8 +215,21 @@ fn list(
 
 fn details_height(provider: &Provider) -> f32 {
     let lines = provider.ipv4.len() + provider.ipv6.len();
-    let remove = if provider.is_own() { 30.0 } else { 0.0 };
+    let remove = if provider.kind == Kind::Own {
+        30.0
+    } else {
+        0.0
+    };
     lines as f32 * DETAIL + remove + GAP
+}
+
+/// The colour of an entry's dot and what it means.
+fn origin(kind: Kind) -> (Color32, &'static str) {
+    match kind {
+        Kind::Builtin => (theme::ACCENT, "Built-in DNS, updated with the app"),
+        Kind::Own => (theme::SUCCESS, "Added by you, kept across updates"),
+        Kind::Automatic | Kind::Current => (theme::MUTED, "Your connection as it is now"),
+    }
 }
 
 /// Ping and loss text with the colour that rates them.
@@ -251,10 +271,15 @@ fn row(
     scanner: &mut ScannerState,
     action: &mut Option<Action>,
 ) {
-    let id = egui::Id::new(("row", choice.label(), &provider.name));
+    let id = egui::Id::new((
+        "row",
+        choice.label(),
+        provider.kind == Kind::Own,
+        &provider.name,
+    ));
     let head = Rect::from_min_size(rect.min, vec2(rect.width(), ROW));
     let response = widgets::clickable(ui.interact(head, id, Sense::click()), true);
-    let selected = scanner.selected.as_ref() == Some(&provider.name);
+    let selected = scanner.is_selected(provider);
     let hover = ui
         .ctx()
         .animate_bool_with_time(id, response.hovered(), HOVER);
@@ -284,24 +309,30 @@ fn row(
         .painter()
         .text(right, Align2::RIGHT_CENTER, text, small, color);
     let clip = Rect::from_min_max(head.min, pos2(used.left() - 8.0, head.bottom()));
-    let mut name = provider.name.clone();
-    if provider.is_own() {
-        name.push_str("  (yours)");
-    }
+    let dot = head.left_center() + vec2(15.0, 0.0);
+    ui.painter().with_clip_rect(ui.clip_rect()).circle_filled(
+        dot,
+        DOT_RADIUS,
+        origin(provider.kind).0,
+    );
     ui.painter()
         .with_clip_rect(clip.intersect(ui.clip_rect()))
         .text(
-            head.left_center() + vec2(12.0, 0.0),
+            head.left_center() + vec2(28.0, 0.0),
             Align2::LEFT_CENTER,
-            name,
+            &provider.name,
             FontId::proportional(15.0),
             theme::TEXT,
         );
+    // A larger target than the dot itself, so the tooltip is easy to reach.
+    let target = Rect::from_center_size(dot, vec2(18.0, 18.0));
+    ui.interact(target, id.with("origin"), Sense::hover())
+        .on_hover_text(origin(provider.kind).1);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::SelectableLabel, true, &provider.name)
     });
     if response.clicked() {
-        scanner.toggle(&provider.name);
+        scanner.toggle(provider);
     }
     if rect.height() > ROW {
         details(ui, rect, provider, scanner, action);
@@ -331,8 +362,8 @@ fn details(
         }
         y += DETAIL;
     }
-    let open = scanner.selected.as_ref() == Some(&provider.name);
-    if !provider.is_own() || !open {
+    let open = scanner.is_selected(provider);
+    if provider.kind != Kind::Own || !open {
         return;
     }
     let button = Rect::from_min_size(pos2(rect.left() + 12.0, y - 6.0), vec2(150.0, 30.0));

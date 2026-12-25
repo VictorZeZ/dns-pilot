@@ -25,9 +25,13 @@ cargo test               # tests
 cargo build --release    # target/release/dns-pilot.exe
 ```
 
-## DNS list
-`dns-list.json` sits beside the installed app. Updates refresh the built-in entries (from
-`assets/dns-list.json`) and keep the ones you added.
+## DNS lists
+| List | Source | On update |
+|---|---|---|
+| Built-in (blue dot) | `assets/dns-list.json`, compiled into the program | Replaced |
+| Yours (green dot) | `my-dns.json` beside the installed app | Never touched |
+
+To change the built-in list, edit `assets/dns-list.json` and push.
 
 Ping is the round trip of a real DNS query over UDP port 53, not ICMP.
 

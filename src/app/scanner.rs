@@ -33,7 +33,7 @@ pub struct ScannerState {
     pub store_error: Option<String>,
     pub depth: Depth,
     pub choice: FamilyChoice,
-    pub selected: Option<String>,
+    pub selected: Option<(Kind, String)>,
     pub results: HashMap<IpAddr, Stats>,
     pub scan: Option<Scan>,
     /// Addresses in the running (or last) scan.
@@ -112,13 +112,19 @@ impl ScannerState {
     }
 
     pub fn selected(&self) -> Option<&Provider> {
-        let name = self.selected.as_ref()?;
-        self.entries().find(|p| &p.name == name)
+        self.entries().find(|p| self.is_selected(p))
+    }
+
+    /// Kind and name together: an update may add a built-in entry with the
+    /// same name as one the user already has.
+    pub fn is_selected(&self, provider: &Provider) -> bool {
+        self.selected
+            .as_ref()
+            .is_some_and(|(kind, name)| *kind == provider.kind && *name == provider.name)
     }
 
     pub fn best_is_selected(&self) -> bool {
-        self.best()
-            .is_some_and(|best| self.selected.as_ref() == Some(&best.name))
+        self.best().is_some_and(|best| self.is_selected(best))
     }
 
     /// None when nothing is selected or it is already in effect.
@@ -136,7 +142,7 @@ impl ScannerState {
                 let reset: Vec<IpFamily> = families.iter().filter(manual).copied().collect();
                 (!reset.is_empty()).then_some(Plan::Reset(reset))
             }
-            Kind::Listed => {
+            Kind::Builtin | Kind::Own => {
                 let configs: Vec<DnsConfig> = families
                     .iter()
                     .filter_map(|f| provider.config(*f))
@@ -161,15 +167,15 @@ impl ScannerState {
         answered > 0 && local * 2 > answered
     }
 
-    pub fn toggle(&mut self, name: &str) {
-        let already = self.selected.as_deref() == Some(name);
-        self.selected = (!already).then(|| name.to_owned());
+    pub fn toggle(&mut self, provider: &Provider) {
+        let next = (!self.is_selected(provider)).then(|| (provider.kind, provider.name.clone()));
+        self.selected = next;
         self.confirm_remove = None;
     }
 
     pub fn select_best(&mut self) {
-        if let Some(name) = self.best().map(|p| p.name.clone()) {
-            self.selected = Some(name);
+        if let Some(best) = self.best().map(|p| (p.kind, p.name.clone())) {
+            self.selected = Some(best);
         }
     }
 
@@ -257,7 +263,7 @@ impl ScannerState {
         list.push(provider.clone());
         store::save(&list).map_err(fail)?;
         self.providers = list;
-        self.selected = Some(provider.name);
+        self.selected = Some((Kind::Own, provider.name));
         self.form = CustomForm::default();
         self.adding = false;
         Ok(())
@@ -268,7 +274,7 @@ impl ScannerState {
             return Err(error.clone());
         }
         let mut list = self.providers.clone();
-        list.retain(|p| p.builtin || p.name != name);
+        list.retain(|p| p.kind != Kind::Own || p.name != name);
         store::save(&list)?;
         self.providers = list;
         self.selected = None;

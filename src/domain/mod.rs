@@ -7,5 +7,5 @@ mod quality;
 pub use dns::{DnsConfig, DnsStatus, IpFamily};
 pub use link::Link;
 pub use probe::{Depth, PARALLEL, Stats, dns_query, is_dns_answer};
-pub use provider::{FamilyChoice, InvalidProvider, Kind, Provider, merge, same_name};
+pub use provider::{FamilyChoice, InvalidProvider, Kind, Provider, same_name};
 pub use quality::{Grade, Quality};
