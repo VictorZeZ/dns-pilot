@@ -14,7 +14,7 @@ pub fn show(
 ) {
     let pos = ui
         .ctx()
-        .animate_value_with_time(ui.id().with(id), current as f32, theme::PAGE);
+        .animate_value_with_time(ui.scope_id().with(id), current as f32, theme::PAGE);
     // Both neighbours are partly visible while moving.
     for index in [pos.floor() as usize, pos.ceil() as usize] {
         let x = (index as f32 - pos) * area.width();

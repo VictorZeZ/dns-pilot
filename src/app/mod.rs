@@ -155,16 +155,17 @@ impl eframe::App for DnsApp {
         [0.0; 4]
     }
 
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
         self.poll();
         let page = self.state.page;
-        let action = crate::ui::show(ctx, &mut self.state);
+        let action = crate::ui::show(ui, &mut self.state);
         // A VPN or cable may have changed since the scanner was last open.
         let entered = page != self.state.page && self.state.page == Page::Scanner;
         if let Some(action) = action {
-            self.dispatch(ctx, action);
+            self.dispatch(&ctx, action);
         } else if entered && self.pending.is_none() {
-            self.dispatch(ctx, Action::Refresh);
+            self.dispatch(&ctx, Action::Refresh);
         }
     }
 }

@@ -4,6 +4,7 @@ use crate::domain::Progress;
 use eframe::egui;
 use sha2::{Digest, Sha256};
 use std::error::Error;
+use std::fmt::Write;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -106,11 +107,24 @@ pub fn download(ctx: egui::Context, release: Release) -> Download {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(10))
-        .timeout_read(Duration::from_secs(30))
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        // Covers the whole body, so it has to allow for slow connections.
+        .timeout_recv_body(Some(Duration::from_secs(600)))
         .user_agent("dns-pilot")
         .build()
+        .into()
+}
+
+/// The checksum in the form GitHub reports it.
+fn checksum(bytes: &[u8]) -> String {
+    let mut text = String::from("sha256:");
+    for byte in Sha256::digest(bytes) {
+        // Writing into a String cannot fail.
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
 }
 
 fn parse(version: &str) -> Option<[u32; 3]> {
@@ -127,7 +141,8 @@ fn latest(repo: &str) -> Outcome<Option<Release>> {
             "https://api.github.com/repos/{repo}/releases/latest"
         ))
         .call()?
-        .into_json()?;
+        .body_mut()
+        .read_json()?;
 
     let tag = release["tag_name"].as_str().ok_or("release has no tag")?;
     let latest = parse(tag).ok_or("unreadable release version")?;
@@ -167,6 +182,7 @@ fn fetch(release: &Release, cancel: &AtomicBool, report: impl Fn(Progress)) -> O
     let mut reader = agent()
         .get(&release.url)
         .call()?
+        .into_body()
         .into_reader()
         .take(release.size + 1);
     let mut bytes = Vec::new();
@@ -185,9 +201,7 @@ fn fetch(release: &Release, cancel: &AtomicBool, report: impl Fn(Progress)) -> O
             total: release.size,
         });
     }
-    if bytes.len() as u64 != release.size
-        || format!("sha256:{:x}", Sha256::digest(&bytes)) != release.digest
-    {
+    if bytes.len() as u64 != release.size || checksum(&bytes) != release.digest {
         return Err("downloaded file failed verification".into());
     }
     let folder = folder()?;
@@ -202,11 +216,19 @@ fn fetch(release: &Release, cancel: &AtomicBool, report: impl Fn(Progress)) -> O
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::{checksum, parse};
 
     #[test]
     fn compares_versions_numerically() {
         assert!(parse("v0.1.10") > parse("0.1.9"));
         assert_eq!(parse("latest"), None);
+    }
+
+    #[test]
+    fn formats_checksums_like_github() {
+        assert_eq!(
+            checksum(b"abc"),
+            "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 }

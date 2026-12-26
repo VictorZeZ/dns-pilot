@@ -41,6 +41,16 @@ pub fn relaunch_elevated() -> bool {
     return false;
 }
 
+/// Turns off the system's own shadow around the borderless window.
+pub fn remove_native_shadow(cc: &eframe::CreationContext<'_>) {
+    #[cfg(windows)]
+    if let Some(window) = cc.winit_window() {
+        windows::remove_native_shadow(window);
+    }
+    #[cfg(not(windows))]
+    let _ = cc;
+}
+
 /// Keeps a socket's traffic on one adapter, so a VPN cannot capture the test.
 pub fn use_interface(socket: &UdpSocket, index: u32, ipv6: bool) -> std::io::Result<()> {
     #[cfg(windows)]

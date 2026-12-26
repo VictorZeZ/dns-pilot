@@ -1,28 +1,28 @@
 use super::{theme, widgets};
 use crate::app::{Action, AppState, UpdateStatus};
 use eframe::egui::{
-    self, Align, Image, Layout, Rounding, Sense, Ui, ViewportCommand, include_image,
+    self, Align, CornerRadius, Image, Layout, Sense, Ui, ViewportCommand, include_image,
 };
 
 /// Custom title bar that replaces the Windows one.
 pub fn show(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
     let ctx = ui.ctx().clone();
-    let top = Rounding {
-        nw: 13.0,
-        ne: 13.0,
-        sw: 0.0,
-        se: 0.0,
+    let top = CornerRadius {
+        nw: 13,
+        ne: 13,
+        sw: 0,
+        se: 0,
     };
-    let frame = egui::Frame::none()
+    let frame = egui::Frame::new()
         .fill(theme::colors().surface)
-        .rounding(top)
-        .inner_margin(egui::Margin::symmetric(12.0, 8.0));
+        .corner_radius(top)
+        .inner_margin(egui::Margin::symmetric(12, 8));
     frame.show(ui, |ui| {
         let bar =
             egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 36.0));
         // Registered first, so the window buttons on top still receive clicks.
         if ui
-            .interact(bar, ui.id().with("drag"), Sense::click_and_drag())
+            .interact(bar, ui.scope_id().with("drag"), Sense::click_and_drag())
             .is_pointer_button_down_on()
             && ui.input(|i| i.pointer.primary_pressed())
         {

@@ -3,22 +3,17 @@ use crate::app::{Action, AppState, Page};
 use eframe::egui;
 
 /// Draws the window and returns what the user asked for, if anything.
-pub fn show(ctx: &egui::Context, state: &mut AppState) -> Option<Action> {
-    theme::sync(ctx);
+pub fn show(ui: &mut egui::Ui, state: &mut AppState) -> Option<Action> {
+    theme::sync(ui.ctx());
     let mut action = None;
-    let window = egui::Frame::none()
+    theme::paint_window_shadow(ui.painter(), ui.max_rect() - theme::SHADOW_MARGIN);
+    let window = egui::Frame::new()
         .fill(theme::colors().bg)
-        .rounding(14.0_f32)
+        .corner_radius(theme::WINDOW_RADIUS)
         .stroke(egui::Stroke::new(1.0_f32, theme::colors().border))
-        .shadow(egui::epaint::Shadow {
-            offset: egui::vec2(0.0, 3.0),
-            blur: 12.0,
-            spread: 0.0,
-            color: egui::Color32::from_black_alpha(110),
-        })
-        .outer_margin(12.0_f32)
+        .outer_margin(theme::SHADOW_MARGIN)
         .inner_margin(1.0_f32);
-    egui::CentralPanel::default().frame(window).show(ctx, |ui| {
+    egui::CentralPanel::default().frame(window).show(ui, |ui| {
         header::show(ui, state, &mut action);
         let mut body = ui.available_rect_before_wrap();
         ui.allocate_rect(body, egui::Sense::hover());

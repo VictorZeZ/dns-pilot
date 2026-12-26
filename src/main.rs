@@ -25,20 +25,24 @@ fn main() -> eframe::Result {
         platform::show_already_running();
         return Ok(());
     };
+    let margin = ui::theme::SHADOW_MARGIN.sum();
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([444.0, 700.0])
+            .with_inner_size([420.0 + margin.x, 676.0 + margin.y])
+            .with_transparent(true)
             .with_resizable(false)
             .with_decorations(false)
-            .with_transparent(true)
             .with_icon(eframe::egui::IconData {
                 rgba: include_bytes!("../assets/icon.rgba").to_vec(),
                 width: 256,
                 height: 256,
             }),
         centered: true,
-        // Waiting for vsync can make dragging a transparent window feel heavy.
-        vsync: false,
+        // Waiting for vsync can make dragging the window feel heavy.
+        glow_options: eframe::egui_glow::GlowConfiguration {
+            vsync: false,
+            ..Default::default()
+        },
         ..Default::default()
     };
     journal::add("DNS Pilot started");
@@ -46,6 +50,7 @@ fn main() -> eframe::Result {
         "DNS Pilot",
         options,
         Box::new(|cc| {
+            platform::remove_native_shadow(cc);
             egui_extras::install_image_loaders(&cc.egui_ctx);
             ui::theme::apply(&cc.egui_ctx);
             Ok(Box::new(app::DnsApp::new(

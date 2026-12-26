@@ -16,9 +16,9 @@ fn text(ui: &Ui, pos: egui::Pos2, align: Align2, value: &str, color: Color32) {
 }
 
 pub fn card(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
-    egui::Frame::none()
+    egui::Frame::new()
         .fill(theme::colors().surface)
-        .rounding(theme::CARD_RADIUS)
+        .corner_radius(theme::CARD_RADIUS)
         .inner_margin(16.0_f32)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -60,6 +60,7 @@ fn sized_button(ui: &mut Ui, label: &str, fill: Color32, size: egui::Vec2, enabl
             shape,
             theme::RADIUS,
             Stroke::new(1.5_f32, theme::colors().focus),
+            egui::StrokeKind::Middle,
         );
     }
     // Compact buttons get smaller text to match.
@@ -67,7 +68,7 @@ fn sized_button(ui: &mut Ui, label: &str, fill: Color32, size: egui::Vec2, enabl
     let ink = mix(colors.muted, theme::on(fill), on);
     ui.painter()
         .text(rect.center(), Align2::CENTER_CENTER, label, font, ink);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     response.clicked()
 }
 
@@ -89,7 +90,7 @@ pub fn icon_button(
         .tint(mix(theme::colors().muted, theme::colors().text, t))
         .rotate(angle, egui::Vec2::splat(0.5))
         .paint_at(ui, Rect::from_center_size(rect.center(), vec2(18.0, 18.0)));
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     response.on_hover_text(label).clicked()
 }
 
@@ -152,7 +153,8 @@ pub fn segmented(ui: &mut Ui, segments: &[Segment], selected: usize) -> Option<u
             .rect_filled(r, theme::RADIUS, theme::shade(shade));
         if response.has_focus() {
             let stroke = Stroke::new(1.5_f32, theme::colors().focus);
-            ui.painter().rect_stroke(r, theme::RADIUS, stroke);
+            ui.painter()
+                .rect_stroke(r, theme::RADIUS, stroke, egui::StrokeKind::Middle);
         }
         let color = if enabled {
             // Turns white as the sliding highlight arrives underneath.
@@ -173,7 +175,7 @@ pub fn segmented(ui: &mut Ui, segments: &[Segment], selected: usize) -> Option<u
             text(ui, r.center(), Align2::CENTER_CENTER, segment.label, color);
         }
         response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::RadioButton, enabled, segment.label)
+            egui::WidgetInfo::labeled(egui::Role::RadioButton, enabled, segment.label)
         });
         if response.clicked() {
             clicked = Some(i);
@@ -207,7 +209,8 @@ pub fn switch(ui: &mut Ui, label: &str, on: bool) -> bool {
     ui.painter().circle_filled(knob, radius, Color32::WHITE);
     if response.has_focus() {
         let stroke = Stroke::new(1.5_f32, colors.focus);
-        ui.painter().rect_stroke(rect, theme::RADIUS, stroke);
+        ui.painter()
+            .rect_stroke(rect, theme::RADIUS, stroke, egui::StrokeKind::Middle);
     }
     text(
         ui,
@@ -216,15 +219,14 @@ pub fn switch(ui: &mut Ui, label: &str, on: bool) -> bool {
         label,
         colors.text,
     );
-    response
-        .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, label));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, label));
     response.clicked()
 }
 
 pub fn progress_bar(ui: &mut Ui, fraction: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());
     let colors = theme::colors();
-    let id = ui.id().with("download");
+    let id = ui.scope_id().with("download");
     let shown = ui.ctx().animate_value_with_time(id, fraction, theme::PAGE);
     ui.painter().rect_filled(rect, 4.0, colors.field);
     let filled = Rect::from_min_size(rect.min, vec2(rect.width() * shown, rect.height()));
@@ -249,10 +251,10 @@ pub fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) -> (bool,
         .put(
             text_rect,
             egui::TextEdit::singleline(value)
-                .frame(false)
+                .frame(egui::Frame::NONE)
                 .hint_text(hint)
                 .font(egui::TextStyle::Monospace)
-                .vertical_align(egui::Align::Center)
+                .align(Align2::LEFT_CENTER)
                 .desired_width(text_rect.width()),
         )
         .labelled_by(label.id);
@@ -273,8 +275,12 @@ pub fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) -> (bool,
         theme::colors().accent,
         focus,
     );
-    ui.painter()
-        .rect_stroke(rect, theme::RADIUS, Stroke::new(1.0 + focus, color));
+    ui.painter().rect_stroke(
+        rect,
+        theme::RADIUS,
+        Stroke::new(1.0 + focus, color),
+        egui::StrokeKind::Middle,
+    );
     (paste, edit.changed())
 }
 

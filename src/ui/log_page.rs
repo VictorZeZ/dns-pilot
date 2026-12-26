@@ -14,7 +14,7 @@ pub fn show(ui: &mut Ui, open: &mut bool) {
     });
     ui.horizontal(|ui| {
         if widgets::button(ui, "Copy", theme::colors().surface, 90.0, !lines.is_empty()) {
-            ui.output_mut(|o| o.copied_text = lines.join("\n"));
+            ui.copy_text(lines.join("\n"));
         }
         if widgets::button(
             ui,

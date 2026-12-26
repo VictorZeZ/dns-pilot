@@ -88,6 +88,31 @@ pub fn shade(alpha: f32) -> Color32 {
 }
 
 /// Transition durations in seconds: hover feels instant, movement stays visible.
+/// Transparent room around the window for its shadow, which falls mostly below.
+pub const SHADOW_MARGIN: egui::Margin = egui::Margin {
+    left: 16,
+    right: 16,
+    top: 12,
+    bottom: 32,
+};
+pub const WINDOW_RADIUS: f32 = 14.0;
+
+/// Tailwind's `shadow-xl`: (drop, blur, inset) per layer, each 10% black. The
+/// inset stands in for CSS's negative spread, which egui does not have.
+const SHADOW_LAYERS: [(i8, u8, f32); 2] = [(20, 25, 5.0), (8, 10, 6.0)];
+
+pub fn paint_window_shadow(painter: &egui::Painter, window: egui::Rect) {
+    for (drop, blur, inset) in SHADOW_LAYERS {
+        let shadow = egui::Shadow {
+            offset: [0, drop],
+            blur,
+            spread: 0,
+            color: Color32::from_black_alpha(26),
+        };
+        painter.add(shadow.as_shape(window.shrink(inset), WINDOW_RADIUS));
+    }
+}
+
 pub const RADIUS: f32 = 10.0;
 pub const CARD_RADIUS: f32 = 14.0;
 pub const HOVER: f32 = 0.06;
@@ -102,6 +127,7 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 fn visuals(theme: Theme, p: &Palette) -> egui::Visuals {
     let mut visuals = theme.default_visuals();
     visuals.panel_fill = p.bg;
+    visuals.hyperlink_color = p.accent;
     visuals.selection.bg_fill = p.accent.gamma_multiply(0.45);
     visuals.selection.stroke = Stroke::new(1.5_f32, p.text);
     // Tooltips, scrollbars and text selection follow the same corners.
@@ -113,10 +139,10 @@ fn visuals(theme: Theme, p: &Palette) -> egui::Visuals {
         &mut w.active,
         &mut w.open,
     ] {
-        state.rounding = egui::Rounding::same(RADIUS);
+        state.corner_radius = egui::CornerRadius::from(RADIUS);
     }
-    visuals.window_rounding = egui::Rounding::same(RADIUS);
-    visuals.menu_rounding = egui::Rounding::same(RADIUS);
+    visuals.window_corner_radius = egui::CornerRadius::from(RADIUS);
+    visuals.menu_corner_radius = egui::CornerRadius::from(RADIUS);
     visuals
 }
 

@@ -13,13 +13,13 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # full history and tags, needed for release notes
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: lts/*
 
       # Version = major.minor from Cargo.toml + the build number.
       - name: Set version
@@ -31,6 +31,9 @@ jobs:
           $toml -replace '(?m)^version = "[^"]+"', "version = `"$version`"" | Set-Content Cargo.toml -NoNewline
           "VERSION=$version" >> $env:GITHUB_ENV
 
+      - name: Update Rust
+        run: rustup update stable --no-self-update
+
       - name: Test
         run: cargo test
 
@@ -40,8 +43,15 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          # Chocolatey and the runner image still ship Inno Setup 6, so 7 comes from its release.
+          $setup = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe -OutFile $setup
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($hash -ne "8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0") { throw "Inno Setup checksum mismatch" }
+          $dir = "$env:RUNNER_TEMP\InnoSetup7"
+          Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/ALLUSERS", "/DIR=$dir" -Wait
+          $iscc = "$dir\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "Inno Setup was not installed" }
           & $iscc "/DAppVersion=$env:VERSION" installer\dns-pilot.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
 

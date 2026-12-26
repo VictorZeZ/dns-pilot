@@ -3,25 +3,25 @@ use super::theme::{self, ANIM, HOVER, mix};
 use super::widgets::clickable;
 use crate::app::{AppState, Page};
 use eframe::egui::{
-    self, Align2, FontId, Image, Rect, Rounding, Sense, Stroke, Ui, include_image, vec2,
+    self, Align2, CornerRadius, FontId, Image, Rect, Sense, Stroke, Ui, include_image, vec2,
 };
 
 pub const HEIGHT: f32 = 58.0;
 
 pub fn show(ui: &mut Ui, bar: Rect, state: &mut AppState) {
-    let bottom = Rounding {
-        nw: 0.0,
-        ne: 0.0,
-        sw: 13.0,
-        se: 13.0,
+    let bottom = CornerRadius {
+        nw: 0,
+        ne: 0,
+        sw: 13,
+        se: 13,
     };
     ui.painter()
         .rect_filled(bar, bottom, theme::colors().surface);
     let width = bar.width() / Page::ALL.len() as f32;
     let index = Page::ALL.iter().position(|p| *p == state.page).unwrap_or(0);
-    let pos = ui
-        .ctx()
-        .animate_value_with_time(ui.id().with("nav"), index as f32, theme::PAGE);
+    let pos =
+        ui.ctx()
+            .animate_value_with_time(ui.scope_id().with("nav"), index as f32, theme::PAGE);
     let part = |x: f32| {
         Rect::from_min_size(bar.min + vec2(x * width, 0.0), vec2(width, HEIGHT))
             .shrink2(vec2(14.0, 6.0))
@@ -40,7 +40,7 @@ pub fn show(ui: &mut Ui, bar: Rect, state: &mut AppState) {
         // The open tab has nowhere to go, so it takes no hover or clicks.
         let open = state.page == page;
         let sense = if open { Sense::hover() } else { Sense::click() };
-        let response = ui.interact(rect, ui.id().with(("nav", i)), sense);
+        let response = ui.interact(rect, ui.scope_id().with(("nav", i)), sense);
         let response = clickable(response, !open);
         let hovered = !open && response.hovered();
         let hover = ui.ctx().animate_bool_with_time(response.id, hovered, HOVER);
@@ -53,7 +53,8 @@ pub fn show(ui: &mut Ui, bar: Rect, state: &mut AppState) {
             .rect_filled(rect, theme::RADIUS, theme::shade(shade));
         if response.has_focus() {
             let stroke = Stroke::new(1.5_f32, theme::colors().focus);
-            ui.painter().rect_stroke(rect, theme::RADIUS, stroke);
+            ui.painter()
+                .rect_stroke(rect, theme::RADIUS, stroke, egui::StrokeKind::Middle);
         }
         let color = mix(
             theme::colors().muted,
@@ -68,9 +69,7 @@ pub fn show(ui: &mut Ui, bar: Rect, state: &mut AppState) {
         let font = FontId::proportional(12.0);
         ui.painter()
             .text(below, Align2::CENTER_CENTER, label, font, color);
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::SelectableLabel, true, label)
-        });
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
         if response.clicked() {
             state.page = page;
             state.showing_log = false;

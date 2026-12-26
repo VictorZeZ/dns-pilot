@@ -14,11 +14,19 @@ use windows_sys::Win32::Networking::WinSock::{
 };
 use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use winit::platform::windows::WindowExtWindows;
+use winit::window::Window;
 use winreg::{RegKey, enums::HKEY_LOCAL_MACHINE};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub struct WindowsDns;
+
+/// The system shadow would outline the transparent margin around the window,
+/// where the app draws its own softer one.
+pub fn remove_native_shadow(window: &Window) {
+    window.set_undecorated_shadow(false);
+}
 
 fn is_admin() -> bool {
     // SAFETY: takes no arguments and only reads the process token.

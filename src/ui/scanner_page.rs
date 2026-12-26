@@ -97,7 +97,7 @@ fn controls(ui: &mut Ui, scanner: &mut ScannerState, action: &mut Option<Action>
 fn progress(ui: &mut Ui, scanner: &ScannerState) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
     let done = scanner.results.len() as f32 / scanner.total.max(1) as f32;
-    let id = ui.id().with("progress");
+    let id = ui.scope_id().with("progress");
     let shown = ui.ctx().animate_value_with_time(id, done, theme::PAGE);
     let visible = ui
         .ctx()
@@ -187,7 +187,7 @@ fn list(
         .iter()
         .map(|p| {
             let open = scanner.is_selected(p);
-            let id = egui::Id::new(("open", p.kind == Kind::Own, &p.name));
+            let id = egui::Id::unique(("open", p.kind == Kind::Own, &p.name));
             ctx.animate_bool_with_time(id, open, ANIM) * details_height(p)
         })
         .collect();
@@ -197,7 +197,7 @@ fn list(
     for (rank, (provider, extra)) in order.iter().zip(extras).enumerate() {
         // Each family keeps its own positions: switching slides whole lists,
         // and rows only glide when a finished test re-ranks them.
-        let slot = egui::Id::new((
+        let slot = egui::Id::unique((
             "rank",
             choice.label(),
             scanner.generation,
@@ -271,7 +271,7 @@ fn row(
     scanner: &mut ScannerState,
     action: &mut Option<Action>,
 ) {
-    let id = egui::Id::new((
+    let id = egui::Id::unique((
         "row",
         choice.label(),
         provider.kind == Kind::Own,
@@ -299,8 +299,12 @@ fn row(
     } else {
         theme::colors().accent.gamma_multiply(on)
     };
-    ui.painter()
-        .rect_stroke(rect, theme::RADIUS, egui::Stroke::new(1.0_f32, border));
+    ui.painter().rect_stroke(
+        rect,
+        theme::RADIUS,
+        egui::Stroke::new(1.0_f32, border),
+        egui::StrokeKind::Middle,
+    );
 
     let (text, color) = summary(provider, choice, scanner);
     let right = head.right_center() - vec2(12.0, 0.0);
@@ -328,9 +332,7 @@ fn row(
     let target = Rect::from_center_size(dot, vec2(18.0, 18.0));
     ui.interact(target, id.with("origin"), Sense::hover())
         .on_hover_text(origin(provider.kind).1);
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::SelectableLabel, true, &provider.name)
-    });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &provider.name));
     if response.clicked() {
         scanner.toggle(provider);
     }

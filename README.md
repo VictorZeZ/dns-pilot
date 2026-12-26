@@ -17,7 +17,7 @@ A small, clean DNS changer written in Rust with [egui](https://github.com/emilk/
 ## Requirements
 - Windows 10 or 11
 - Administrator permission (the app asks for it on start)
-- To build: Rust 1.85+ with the MSVC toolchain and Windows SDK
+- To build: Rust 1.95+ with the MSVC toolchain and Windows SDK
 
 ## Build
 ```sh
