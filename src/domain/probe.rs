@@ -1,4 +1,5 @@
 //! Pure parts of the scanner: DNS packets, timing statistics and scoring.
+use std::net::Ipv4Addr;
 use std::time::Duration;
 
 /// Popular names are cached by resolvers, so timing reflects the path to them.
@@ -99,12 +100,63 @@ pub fn dns_query(id: u16, sample: u32) -> Vec<u8> {
     packet
 }
 
-/// True for a successful response to the query with this id.
+/// True for a successful response to this id that holds a public address.
+/// Empty replies and the private addresses of poisoned answers do not count.
 pub fn is_dns_answer(id: u16, reply: &[u8]) -> bool {
     let [high, low, flags, code, ..] = reply else {
         return false;
     };
-    u16::from_be_bytes([*high, *low]) == id && flags & 0x80 != 0 && code & 0x0F == 0
+    u16::from_be_bytes([*high, *low]) == id
+        && flags & 0x80 != 0
+        && code & 0x0F == 0
+        && has_public_address(reply).unwrap_or(false)
+}
+
+fn word(packet: &[u8], at: usize) -> Option<u16> {
+    let bytes = packet.get(at..at + 2)?;
+    Some(u16::from_be_bytes([bytes[0], bytes[1]]))
+}
+
+/// The position after the name that starts at `at`.
+fn skip_name(packet: &[u8], mut at: usize) -> Option<usize> {
+    loop {
+        match *packet.get(at)? {
+            0 => return Some(at + 1),
+            // A compression pointer always ends a name.
+            length if length & 0xC0 == 0xC0 => return Some(at + 2),
+            length => at += 1 + usize::from(length),
+        }
+    }
+}
+
+/// None when the packet is cut short.
+fn has_public_address(packet: &[u8]) -> Option<bool> {
+    let mut at = 12;
+    for _ in 0..word(packet, 4)? {
+        at = skip_name(packet, at)? + 4;
+    }
+    for _ in 0..word(packet, 6)? {
+        at = skip_name(packet, at)?;
+        let length = usize::from(word(packet, at + 8)?);
+        let data = packet.get(at + 10..at + 10 + length)?;
+        if word(packet, at)? == 1
+            && let Ok(octets) = <[u8; 4]>::try_from(data)
+            && is_public(Ipv4Addr::from(octets))
+        {
+            return Some(true);
+        }
+        at += 10 + length;
+    }
+    Some(false)
+}
+
+fn is_public(ip: Ipv4Addr) -> bool {
+    !(ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_multicast()
+        || ip.is_broadcast()
+        || ip.octets()[0] == 0)
 }
 
 #[cfg(test)]
@@ -118,11 +170,28 @@ mod tests {
         assert_eq!(stats.average_ms, 20.0);
     }
 
+    fn reply(code: u8, address: Option<[u8; 4]>) -> Vec<u8> {
+        let mut packet = dns_query(7, 0);
+        packet[2] = 0x81;
+        packet[3] = code;
+        if let Some(address) = address {
+            packet[7] = 1;
+            // Pointer to the question name, type A, class IN, TTL, length.
+            packet.extend([0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
+            packet.extend(address);
+        }
+        packet
+    }
+
     #[test]
-    fn accepts_only_a_successful_matching_reply() {
-        assert!(is_dns_answer(7, &[0, 7, 0x81, 0x80]));
-        assert!(!is_dns_answer(8, &[0, 7, 0x81, 0x80]));
-        assert!(!is_dns_answer(7, &[0, 7, 0x81, 0x85]));
+    fn accepts_only_a_matching_reply_with_a_public_address() {
+        let good = reply(0x80, Some([142, 250, 1, 1]));
+        assert!(is_dns_answer(7, &good));
+        assert!(!is_dns_answer(8, &good));
+        assert!(!is_dns_answer(7, &good[..good.len() - 1]));
+        assert!(!is_dns_answer(7, &reply(0x85, Some([142, 250, 1, 1]))));
+        assert!(!is_dns_answer(7, &reply(0x80, Some([10, 10, 34, 36]))));
+        assert!(!is_dns_answer(7, &reply(0x80, None)));
         assert!(!is_dns_answer(7, &dns_query(7, 0)));
         assert!(!is_dns_answer(7, &[0]));
     }

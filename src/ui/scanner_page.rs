@@ -103,9 +103,17 @@ fn progress(ui: &mut Ui, scanner: &ScannerState) {
         .ctx()
         .animate_bool_with_time(id.with("on"), scanner.scan.is_some(), ANIM);
     let painter = ui.painter();
-    painter.rect_filled(rect, 2.0, theme::colors().field.gamma_multiply(visible));
+    painter.rect_filled(
+        rect,
+        rect.height() / 2.0,
+        theme::colors().field.gamma_multiply(visible),
+    );
     let filled = Rect::from_min_size(rect.min, vec2(rect.width() * shown, rect.height()));
-    painter.rect_filled(filled, 2.0, theme::colors().accent.gamma_multiply(visible));
+    painter.rect_filled(
+        filled,
+        rect.height() / 2.0,
+        theme::colors().accent.gamma_multiply(visible),
+    );
 }
 
 /// Drawn bottom-up: the first item here is the lowest on screen.
@@ -145,6 +153,10 @@ fn apply_bar(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
     let scanner = &state.scanner;
     if scanner.link.as_ref().is_some_and(|l| l.behind_vpn) {
         let note = "VPN is on: testing and setting your direct connection.";
+        ui.label(RichText::new(note).small().color(theme::colors().warning));
+    }
+    if scanner.leaves_ipv6() {
+        let note = "IPv6 lookups may still use your other DNS servers.";
         ui.label(RichText::new(note).small().color(theme::colors().warning));
     }
     if scanner.looks_intercepted() {
@@ -374,22 +386,33 @@ fn details(
     if provider.kind != Kind::Own || !open {
         return;
     }
-    let button = Rect::from_min_size(pos2(rect.left() + 12.0, y - 6.0), vec2(150.0, 30.0));
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(button));
+    let buttons = Rect::from_min_size(pos2(rect.left() + 12.0, y - 6.0), vec2(220.0, 30.0));
+    let builder = egui::UiBuilder::new()
+        .max_rect(buttons)
+        .layout(Layout::left_to_right(Align::Min));
+    let mut child = ui.new_child(builder);
     child.set_clip_rect(clip);
-    let confirming = scanner.confirm_remove.as_ref() == Some(&provider.name);
-    let label = if confirming {
-        "Confirm remove"
-    } else {
-        "Remove"
-    };
-    let fill = if confirming {
-        theme::colors().danger
-    } else {
-        theme::colors().field
-    };
+    own_buttons(&mut child, provider, scanner, action);
+}
+
+/// Edit and remove, for the user's own entries.
+fn own_buttons(
+    ui: &mut Ui,
+    provider: &Provider,
+    scanner: &mut ScannerState,
+    action: &mut Option<Action>,
+) {
     let idle = scanner.scan.is_none();
-    if widgets::compact_button(&mut child, label, fill, 150.0, idle) {
+    if widgets::compact_button(ui, "Edit", theme::colors().field, 70.0, idle) {
+        *action = Some(Action::EditProvider(provider.name.clone()));
+    }
+    let confirming = scanner.confirm_remove.as_ref() == Some(&provider.name);
+    let (label, fill) = if confirming {
+        ("Confirm remove", theme::colors().danger)
+    } else {
+        ("Remove", theme::colors().field)
+    };
+    if widgets::compact_button(ui, label, fill, 140.0, idle) {
         if confirming {
             *action = Some(Action::RemoveProvider(provider.name.clone()));
         } else {

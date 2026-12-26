@@ -9,5 +9,6 @@ mod settings_page;
 pub mod theme;
 mod view;
 mod widgets;
+pub mod window;
 
 pub use view::show;

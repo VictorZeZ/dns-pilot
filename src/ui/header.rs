@@ -8,8 +8,8 @@ use eframe::egui::{
 pub fn show(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
     let ctx = ui.ctx().clone();
     let top = CornerRadius {
-        nw: 13,
-        ne: 13,
+        nw: theme::INNER_RADIUS,
+        ne: theme::INNER_RADIUS,
         sw: 0,
         se: 0,
     };
@@ -45,11 +45,12 @@ pub fn show(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let close = include_image!("../../assets/close.svg");
-                if widgets::icon_button(ui, close, "Close", theme::colors().danger, 0.0) {
+                if widgets::icon_button(ui, close, "Close", theme::colors().danger, 0.0, true) {
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
                 let minimize = include_image!("../../assets/minimize.svg");
-                if widgets::icon_button(ui, minimize, "Minimize", theme::colors().field, 0.0) {
+                if widgets::icon_button(ui, minimize, "Minimize", theme::colors().field, 0.0, true)
+                {
                     ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
                 }
                 update_offer(ui, state, action);

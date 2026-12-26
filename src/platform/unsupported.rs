@@ -4,17 +4,21 @@ use crate::error::{Error, Result};
 
 pub struct Unsupported;
 
+fn unsupported() -> Error {
+    Error::Command("This operating system is not supported yet.".into())
+}
+
 impl DnsBackend for Unsupported {
     fn adapters(&self) -> Result<Vec<String>> {
-        Err(Error::Unsupported)
+        Err(unsupported())
     }
     fn status(&self, _: &str) -> Result<DnsStatus> {
-        Err(Error::Unsupported)
+        Err(unsupported())
     }
     fn apply(&self, _: &str, _: &DnsConfig) -> Result<()> {
-        Err(Error::Unsupported)
+        Err(unsupported())
     }
     fn clear(&self, _: &str, _: &[IpFamily]) -> Result<()> {
-        Err(Error::Unsupported)
+        Err(unsupported())
     }
 }

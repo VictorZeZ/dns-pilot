@@ -59,11 +59,12 @@ pub fn colors() -> &'static Palette {
     }
 }
 
-pub fn sync(ctx: &egui::Context) {
+pub fn sync(ctx: &egui::Context, choice: ThemeChoice) {
+    ctx.set_theme(preference(choice));
     IS_DARK.store(ctx.theme() == Theme::Dark, Ordering::Relaxed);
 }
 
-pub fn preference(choice: ThemeChoice) -> ThemePreference {
+fn preference(choice: ThemeChoice) -> ThemePreference {
     match choice {
         ThemeChoice::System => ThemePreference::System,
         ThemeChoice::Light => ThemePreference::Light,
@@ -96,6 +97,10 @@ pub const SHADOW_MARGIN: egui::Margin = egui::Margin {
     bottom: 32,
 };
 pub const WINDOW_RADIUS: f32 = 14.0;
+/// Corners of the bars inside the window border.
+pub const INNER_RADIUS: u8 = 13;
+/// The handle of a switch, white in both themes.
+pub const KNOB: Color32 = Color32::WHITE;
 
 /// Tailwind's `shadow-xl`: (drop, blur, inset) per layer, each 10% black. The
 /// inset stands in for CSS's negative spread, which egui does not have.

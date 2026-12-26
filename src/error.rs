@@ -4,8 +4,6 @@ use std::fmt;
 pub enum Error {
     Command(String),
     Io(std::io::Error),
-    #[cfg_attr(windows, allow(dead_code))]
-    Unsupported,
 }
 
 impl fmt::Display for Error {
@@ -13,7 +11,6 @@ impl fmt::Display for Error {
         match self {
             Self::Command(msg) => write!(f, "{msg}"),
             Self::Io(e) => write!(f, "Could not run a system command: {e}"),
-            Self::Unsupported => write!(f, "This operating system is not supported yet."),
         }
     }
 }

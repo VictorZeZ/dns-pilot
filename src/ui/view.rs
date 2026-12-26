@@ -1,10 +1,11 @@
-use super::{dns_page, header, nav, pager, scanner_page, settings_page, theme};
+use super::{dns_page, header, nav, pager, scanner_page, settings_page, theme, window};
 use crate::app::{Action, AppState, Page};
 use eframe::egui;
 
 /// Draws the window and returns what the user asked for, if anything.
 pub fn show(ui: &mut egui::Ui, state: &mut AppState) -> Option<Action> {
-    theme::sync(ui.ctx());
+    theme::sync(ui.ctx(), state.settings.theme);
+    window::fit(ui.ctx());
     let mut action = None;
     theme::paint_window_shadow(ui.painter(), ui.max_rect() - theme::SHADOW_MARGIN);
     let window = egui::Frame::new()

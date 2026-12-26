@@ -28,7 +28,6 @@ impl DnsApp {
             backend,
             pending: None,
         };
-        ctx.set_theme(crate::ui::theme::preference(app.state.settings.theme));
         crate::update::cleanup();
         if app.state.settings.check_on_startup {
             app.state.updater.check(&ctx);
@@ -54,7 +53,6 @@ impl DnsApp {
             }
             Action::InstallUpdate => return self.install_update(ctx),
             Action::SetTheme(theme) => {
-                ctx.set_theme(crate::ui::theme::preference(theme));
                 self.state.settings.theme = theme;
                 return self.state.save_settings();
             }
@@ -88,6 +86,7 @@ impl DnsApp {
                 }
                 return;
             }
+            Action::EditProvider(name) => return self.state.scanner.edit(&name),
             Action::RemoveProvider(name) => {
                 if let Err(message) = self.state.scanner.remove(&name) {
                     self.state.notice = Some(Notice::Error(message));

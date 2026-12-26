@@ -78,20 +78,41 @@ pub fn icon_button(
     label: &str,
     hover_fill: Color32,
     angle: f32,
+    enabled: bool,
 ) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
-    let response = clickable(response, true);
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(response.id, response.hovered(), HOVER);
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(36.0, 36.0), sense);
+    let response = clickable(response, enabled);
+    let hovered = enabled && response.hovered();
+    let t = ui.ctx().animate_bool_with_time(response.id, hovered, HOVER);
+    let shape = if enabled && response.is_pointer_button_down_on() {
+        rect.shrink(1.5)
+    } else {
+        rect
+    };
     ui.painter()
-        .rect_filled(rect, theme::RADIUS, hover_fill.gamma_multiply(t));
+        .rect_filled(shape, theme::RADIUS, hover_fill.gamma_multiply(t));
+    focus_ring(ui, &response, shape);
+    let tint = mix(theme::colors().muted, theme::colors().text, t);
     Image::new(icon)
-        .tint(mix(theme::colors().muted, theme::colors().text, t))
+        .tint(tint.gamma_multiply(if enabled { 1.0 } else { 0.4 }))
         .rotate(angle, egui::Vec2::splat(0.5))
         .paint_at(ui, Rect::from_center_size(rect.center(), vec2(18.0, 18.0)));
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     response.on_hover_text(label).clicked()
+}
+
+/// Outlines the widget that has keyboard focus.
+fn focus_ring(ui: &Ui, response: &egui::Response, rect: Rect) {
+    if response.has_focus() {
+        let stroke = Stroke::new(1.5_f32, theme::colors().focus);
+        ui.painter()
+            .rect_stroke(rect, theme::RADIUS, stroke, egui::StrokeKind::Middle);
+    }
 }
 
 pub struct Segment<'a> {
@@ -206,7 +227,7 @@ pub fn switch(ui: &mut Ui, label: &str, on: bool) -> bool {
         track.center().y,
     );
     let radius = if pressed { 7.0 } else { 8.0 };
-    ui.painter().circle_filled(knob, radius, Color32::WHITE);
+    ui.painter().circle_filled(knob, radius, theme::KNOB);
     if response.has_focus() {
         let stroke = Stroke::new(1.5_f32, colors.focus);
         ui.painter()
@@ -228,9 +249,11 @@ pub fn progress_bar(ui: &mut Ui, fraction: f32) {
     let colors = theme::colors();
     let id = ui.scope_id().with("download");
     let shown = ui.ctx().animate_value_with_time(id, fraction, theme::PAGE);
-    ui.painter().rect_filled(rect, 4.0, colors.field);
+    ui.painter()
+        .rect_filled(rect, rect.height() / 2.0, colors.field);
     let filled = Rect::from_min_size(rect.min, vec2(rect.width() * shown, rect.height()));
-    ui.painter().rect_filled(filled, 4.0, colors.accent);
+    ui.painter()
+        .rect_filled(filled, rect.height() / 2.0, colors.accent);
 }
 
 /// A text box with its paste button inside, at the right edge.
@@ -260,7 +283,14 @@ pub fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) -> (bool,
         .labelled_by(label.id);
     let mut corner = inside.new_child(egui::UiBuilder::new().max_rect(button));
     let icon = egui::include_image!("../../assets/paste.svg");
-    let paste = icon_button(&mut corner, icon, "Paste", theme::colors().surface, 0.0);
+    let paste = icon_button(
+        &mut corner,
+        icon,
+        "Paste",
+        theme::colors().surface,
+        0.0,
+        true,
+    );
 
     let ctx = ui.ctx();
     let hover =
@@ -301,11 +331,17 @@ fn row(
     } else {
         theme::colors().field
     };
+    let shape = if response.is_pointer_button_down_on() {
+        rect.shrink(1.5)
+    } else {
+        rect
+    };
     ui.painter().rect_filled(
-        rect,
+        shape,
         theme::RADIUS,
         mix(base, theme::colors().accent, t * 0.5),
     );
+    focus_ring(ui, &response, shape);
     let reserved = vec2(if current { 100.0 } else { 34.0 }, 0.0);
     let inside = ui
         .painter()

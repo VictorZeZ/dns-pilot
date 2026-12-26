@@ -2,8 +2,8 @@
 use super::scan::{Event, Scan};
 use super::store::{self, Store};
 use crate::domain::{
-    Depth, DnsConfig, FamilyChoice, InvalidProvider, IpFamily, Kind, Link, Provider, Stats,
-    same_name,
+    Depth, DnsConfig, DnsStatus, FamilyChoice, InvalidProvider, IpFamily, Kind, Link, Provider,
+    Stats, same_name,
 };
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
@@ -26,6 +26,8 @@ pub struct CustomForm {
     /// [preferred, alternate] text for IPv4 and IPv6.
     pub inputs: [[String; 2]; 2],
     pub error: Option<InvalidProvider>,
+    /// The name of the entry being changed; None while adding.
+    pub editing: Option<String>,
 }
 
 pub struct ScannerState {
@@ -147,9 +149,20 @@ impl ScannerState {
                     .iter()
                     .filter_map(|f| provider.config(*f))
                     .collect();
-                (!configs.is_empty()).then_some(Plan::Set(configs))
+                let changes = configs.iter().any(|c| !in_effect(c, &link.manual));
+                changes.then_some(Plan::Set(configs))
             }
         }
+    }
+
+    /// True when setting the selection would leave IPv6 lookups elsewhere.
+    pub fn leaves_ipv6(&self) -> bool {
+        let (Some(provider), Some(link)) = (self.selected(), self.link.as_ref()) else {
+            return false;
+        };
+        matches!(provider.kind, Kind::Builtin | Kind::Own)
+            && provider.effective(self.choice) == Some(FamilyChoice::V4)
+            && (!link.manual.v6.is_empty() || link.automatic.iter().any(IpAddr::is_ipv6))
     }
 
     /// True when answers arrive too fast to have come from the listed servers.
@@ -242,28 +255,79 @@ impl ScannerState {
         self.select_best();
     }
 
+    /// Fills the form with one of the user's entries.
+    pub(super) fn edit(&mut self, name: &str) {
+        let Some(provider) = self
+            .providers
+            .iter()
+            .find(|p| p.kind == Kind::Own && p.name == name)
+        else {
+            return;
+        };
+        let pair = |list: &[String]| [0, 1].map(|i| list.get(i).cloned().unwrap_or_default());
+        self.form = CustomForm {
+            name: provider.name.clone(),
+            inputs: [pair(&provider.ipv4), pair(&provider.ipv6)],
+            error: None,
+            editing: Some(provider.name.clone()),
+        };
+        self.adding = true;
+        self.confirm_remove = None;
+    }
+
+    /// Closes the form. A half-typed new entry is kept for next time.
+    pub fn cancel_form(&mut self) {
+        self.adding = false;
+        if self.form.editing.is_some() {
+            self.form = CustomForm::default();
+        }
+    }
+
+    /// The list with the new or changed entry in it.
+    fn with_entry(&self, provider: Provider) -> Result<Vec<Provider>, InvalidProvider> {
+        let replaced = self.form.editing.as_deref().and_then(|name| {
+            self.providers
+                .iter()
+                .position(|p| p.kind == Kind::Own && p.name == name)
+        });
+        let others = self.providers.iter().enumerate();
+        let taken = [WITHOUT_DNS, CURRENT_DNS]
+            .into_iter()
+            .chain(
+                others
+                    .filter(|(i, _)| Some(*i) != replaced)
+                    .map(|(_, p)| p.name.as_str()),
+            )
+            .any(|name| same_name(name, &provider.name));
+        if taken {
+            return Err(InvalidProvider {
+                family: None,
+                message: "A DNS with this name already exists.".into(),
+            });
+        }
+        let mut list = self.providers.clone();
+        match replaced {
+            Some(i) => list[i] = provider,
+            None => list.push(provider),
+        }
+        Ok(list)
+    }
+
     pub(super) fn add(&mut self) -> Result<(), InvalidProvider> {
         let [ipv4, ipv6] = &self.form.inputs;
         let provider = Provider::custom(&self.form.name, ipv4, ipv6)?;
+        let name = provider.name.clone();
+        let list = self.with_entry(provider)?;
         let fail = |message| InvalidProvider {
             family: None,
             message,
         };
-        let taken = [WITHOUT_DNS, CURRENT_DNS]
-            .into_iter()
-            .chain(self.providers.iter().map(|p| p.name.as_str()))
-            .any(|name| same_name(name, &provider.name));
-        if taken {
-            return Err(fail("A DNS with this name already exists.".into()));
-        }
         if let Some(error) = &self.store_error {
             return Err(fail(error.clone()));
         }
-        let mut list = self.providers.clone();
-        list.push(provider.clone());
         store::save(&list).map_err(fail)?;
         self.providers = list;
-        self.selected = Some((Kind::Own, provider.name));
+        self.selected = Some((Kind::Own, name));
         self.form = CustomForm::default();
         self.adding = false;
         Ok(())
@@ -279,5 +343,67 @@ impl ScannerState {
         self.providers = list;
         self.selected = None;
         Ok(())
+    }
+}
+
+/// Whether exactly these servers are already set by hand.
+fn in_effect(config: &DnsConfig, manual: &DnsStatus) -> bool {
+    let is_v4 = config.servers.first().is_some_and(IpAddr::is_ipv4);
+    let set = if is_v4 { &manual.v4 } else { &manual.v6 };
+    let parsed = set.iter().filter_map(|s| s.parse::<IpAddr>().ok());
+    parsed.eq(config.servers.iter().copied())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn own(name: &str, v4: &str) -> Provider {
+        let v4 = [v4.to_owned(), String::new()];
+        Provider::custom(name, &v4, &Default::default()).unwrap()
+    }
+
+    fn state(manual: &str) -> ScannerState {
+        let mut state = ScannerState::new(Store {
+            providers: vec![own("a", "1.1.1.1"), own("b", "8.8.8.8")],
+            error: None,
+        });
+        state.set_link(Some(Link {
+            manual: DnsStatus {
+                v4: vec![manual.to_owned()],
+                v6: Vec::new(),
+            },
+            automatic: vec!["fe80::1".parse().unwrap()],
+            ..Link::default()
+        }));
+        state.selected = Some((Kind::Own, "a".into()));
+        state
+    }
+
+    #[test]
+    fn plans_only_real_changes() {
+        assert!(state("1.1.1.1").plan().is_none());
+        assert!(matches!(state("9.9.9.9").plan(), Some(Plan::Set(_))));
+        assert!(state("9.9.9.9").leaves_ipv6());
+    }
+
+    #[test]
+    fn editing_replaces_the_entry_and_keeps_names_unique() {
+        let mut state = state("9.9.9.9");
+        state.edit("a");
+        let list = state.with_entry(own("A", "1.0.0.1")).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "A");
+        assert!(state.with_entry(own("b", "1.0.0.1")).is_err());
+        state.cancel_form();
+        assert!(state.form.name.is_empty());
+    }
+
+    #[test]
+    fn ranks_answering_servers_first() {
+        let mut state = state("9.9.9.9");
+        let stats = Stats::from_samples(&[Some(20.0)]);
+        state.results.insert("8.8.8.8".parse().unwrap(), stats);
+        assert_eq!(state.best().map(|p| p.name.as_str()), Some("b"));
     }
 }

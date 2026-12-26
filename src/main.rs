@@ -25,10 +25,9 @@ fn main() -> eframe::Result {
         platform::show_already_running();
         return Ok(());
     };
-    let margin = ui::theme::SHADOW_MARGIN.sum();
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([420.0 + margin.x, 676.0 + margin.y])
+            .with_inner_size(ui::window::size())
             .with_transparent(true)
             .with_resizable(false)
             .with_decorations(false)

@@ -11,6 +11,9 @@ AppId={{#AppGuid}
 AppName={#AppName}
 AppVersion={#AppVersion}
 DefaultDirName={autopf}\{#AppName}
+; The app runs elevated, so it must live where only administrators can write.
+DisableDirPage=yes
+UsePreviousAppDir=no
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
@@ -55,16 +58,30 @@ end;
 const
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppGuid}_is1';
 
-{ Closes the app and fully removes the old version before copying the new one. }
+{ Brings the user's files from an install in another folder. Nothing there is run. }
+function CarryOver(const OldDir, Name: String): Boolean;
+var
+  Source, Target: String;
+begin
+  Source := AddBackslash(OldDir) + Name;
+  Target := ExpandConstant('{app}\') + Name;
+  Result := not FileExists(Source) or FileExists(Target) or CopyFile(Source, Target, True);
+end;
+
+{ Closes the app; the new files then replace the old ones in place. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Command: String;
+  OldDir, AppDir: String;
   Code: Integer;
 begin
   Result := '';
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExe}', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  if RegQueryStringValue(HKLM, UninstallKey, 'UninstallString', Command) then
-    if not Exec(RemoveQuotes(Command), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE,
-      ewWaitUntilTerminated, Code) or (Code <> 0) then
-      Result := 'Could not remove the previous version. Uninstall it and run setup again.';
+  if not RegQueryStringValue(HKLM, UninstallKey, 'InstallLocation', OldDir) or (OldDir = '') then
+    exit;
+  AppDir := ExpandConstant('{app}');
+  if CompareText(AddBackslash(OldDir), AddBackslash(AppDir)) = 0 then
+    exit;
+  if not ForceDirectories(AppDir) or not CarryOver(OldDir, 'my-dns.json')
+    or not CarryOver(OldDir, 'dns-list.json') or not CarryOver(OldDir, 'settings.json') then
+    Result := 'Could not copy your DNS list and settings from ' + OldDir + '.';
 end;

@@ -5,8 +5,13 @@ use crate::domain::IpFamily;
 use eframe::egui::{self, RichText, Ui};
 
 pub fn show(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
+    let title = if state.scanner.form.editing.is_some() {
+        "Edit DNS"
+    } else {
+        "Add a DNS"
+    };
     ui.label(
-        RichText::new("Add a DNS")
+        RichText::new(title)
             .size(20.0)
             .strong()
             .color(theme::colors().text),
@@ -19,7 +24,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
         ui.horizontal(|ui| {
             let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
             if widgets::button(ui, "Cancel", theme::colors().surface, width, true) {
-                state.scanner.adding = false;
+                state.scanner.cancel_form();
             }
             let form = &state.scanner.form;
             let filled = form.inputs.iter().flatten().any(|s| !s.trim().is_empty());

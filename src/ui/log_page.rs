@@ -7,7 +7,7 @@ pub fn show(ui: &mut Ui, open: &mut bool) {
     let lines = journal::lines();
     ui.horizontal(|ui| {
         let back = egui::include_image!("../../assets/back.svg");
-        if widgets::icon_button(ui, back, "Back", theme::colors().surface, 0.0) {
+        if widgets::icon_button(ui, back, "Back", theme::colors().surface, 0.0, true) {
             *open = false;
         }
         title(ui, "Activity log");

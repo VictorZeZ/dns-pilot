@@ -21,6 +21,7 @@ pub enum Action {
     ApplySelected,
     AddProvider,
     RemoveProvider(String),
+    EditProvider(String),
 }
 
 /// A text field the clipboard can be pasted into.

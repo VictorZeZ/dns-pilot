@@ -103,3 +103,51 @@ fn run(backend: &dyn DnsBackend, selected: Option<String>, job: Job) -> Outcome 
         result,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Fake {
+        applied: Mutex<Vec<String>>,
+    }
+
+    impl DnsBackend for Fake {
+        fn adapters(&self) -> Result<Vec<String>> {
+            Ok(vec!["Ethernet".into()])
+        }
+        fn status(&self, _: &str) -> Result<DnsStatus> {
+            Ok(DnsStatus::default())
+        }
+        fn apply(&self, adapter: &str, config: &DnsConfig) -> Result<()> {
+            let line = format!("{adapter} {}", config.servers[0]);
+            self.applied.lock().unwrap().push(line);
+            Ok(())
+        }
+        fn clear(&self, _: &str, _: &[IpFamily]) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn config() -> DnsConfig {
+        DnsConfig::parse(IpFamily::V4, "1.1.1.1", "").unwrap()
+    }
+
+    #[test]
+    fn applies_to_the_selected_adapter() {
+        let fake = Fake::default();
+        let outcome = run(&fake, Some("Ethernet".into()), Job::Apply(vec![config()]));
+        assert!(outcome.result.is_ok());
+        assert_eq!(*fake.applied.lock().unwrap(), ["Ethernet 1.1.1.1"]);
+    }
+
+    #[test]
+    fn reports_a_missing_connection() {
+        let fake = Fake::default();
+        let outcome = run(&fake, None, Job::ApplyDirect(vec![config()]));
+        assert!(outcome.result.is_err());
+        assert!(fake.applied.lock().unwrap().is_empty());
+    }
+}

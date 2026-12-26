@@ -12,8 +12,8 @@ pub fn show(ui: &mut Ui, bar: Rect, state: &mut AppState) {
     let bottom = CornerRadius {
         nw: 0,
         ne: 0,
-        sw: 13,
-        se: 13,
+        sw: theme::INNER_RADIUS,
+        se: theme::INNER_RADIUS,
     };
     ui.painter()
         .rect_filled(bar, bottom, theme::colors().surface);

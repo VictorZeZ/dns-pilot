@@ -2,16 +2,21 @@ use super::DnsBackend;
 use crate::domain::{DnsConfig, DnsStatus, IpFamily, Link};
 use crate::error::{Error, Result};
 use ipconfig::{Adapter, IfType, OperStatus};
+use std::ffi::OsString;
 use std::net::{IpAddr, UdpSocket};
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::AsRawSocket;
-use std::os::windows::{ffi::OsStrExt, process::CommandExt};
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::process::Command;
+use windows_sys::Win32::Globalization::{CP_OEMCP, MultiByteToWideChar};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     ConvertInterfaceAliasToLuid, GetIfEntry2, MIB_IF_ROW2,
 };
 use windows_sys::Win32::Networking::WinSock::{
     IP_UNICAST_IF, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF, SOCKET, setsockopt,
 };
+use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use winit::platform::windows::WindowExtWindows;
@@ -56,16 +61,47 @@ pub fn relaunch_elevated() -> bool {
     result as usize > 32
 }
 
+/// The full path, so a file planted beside the app is never run elevated.
+fn system_tool(name: &str) -> Result<PathBuf> {
+    let mut buffer = [0_u16; 260];
+    // SAFETY: the buffer is valid for the length passed.
+    let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
+    match buffer.get(..length as usize) {
+        Some(path) if !path.is_empty() => {
+            Ok(PathBuf::from(OsString::from_wide(path)).join(format!("{name}.exe")))
+        }
+        _ => Err(Error::Command("Could not find the Windows folder.".into())),
+    }
+}
+
+/// Console tools write in the OEM code page, not UTF-8.
+fn oem_text(bytes: &[u8]) -> String {
+    let mut wide = vec![0_u16; bytes.len()];
+    // SAFETY: both buffers are valid for the lengths passed.
+    let length = unsafe {
+        MultiByteToWideChar(
+            CP_OEMCP,
+            0,
+            bytes.as_ptr(),
+            bytes.len() as i32,
+            wide.as_mut_ptr(),
+            wide.len() as i32,
+        )
+    };
+    wide.truncate(length.max(0) as usize);
+    String::from_utf16_lossy(&wide)
+}
+
 fn run(program: &str, args: &[&str]) -> Result<()> {
     crate::journal::add(format!("> {program} {}", args.join(" ")));
-    let out = Command::new(program)
+    let out = Command::new(system_tool(program)?)
         .args(args)
         .creation_flags(CREATE_NO_WINDOW)
         .output()?;
     if out.status.success() {
         return Ok(());
     }
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = oem_text(&out.stdout);
     let line = text.lines().find(|l| !l.trim().is_empty());
     Err(Error::Command(
         line.unwrap_or("The command failed.").trim().to_owned(),

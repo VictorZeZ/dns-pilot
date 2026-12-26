@@ -26,9 +26,14 @@ fn adapter(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
                 0.0
             };
             let icon = include_image!("../../assets/refresh.svg");
-            if widgets::icon_button(ui, icon, "Refresh", theme::colors().field, angle)
-                && !state.busy
-            {
+            if widgets::icon_button(
+                ui,
+                icon,
+                "Refresh",
+                theme::colors().field,
+                angle,
+                !state.busy,
+            ) {
                 *action = Some(Action::Refresh);
             }
         });
