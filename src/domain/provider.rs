@@ -190,7 +190,7 @@ fn combine(parts: impl Iterator<Item = (f32, Quality)>) -> Option<Quality> {
         }
     }
     (weight > 0.0).then(|| Quality {
-        ping_ms: (answered > 0.0).then(|| ping / answered),
+        ping_ms: (answered > 0.0).then_some(ping / answered),
         loss_percent: loss / weight,
     })
 }
