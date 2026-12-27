@@ -1,5 +1,6 @@
 mod scan;
 mod scanner;
+mod shell;
 mod state;
 mod store;
 mod updater;
@@ -7,11 +8,14 @@ mod worker;
 
 use scanner::Plan;
 pub use scanner::ScannerState;
-pub use state::{Action, AppState, Notice, Page, Slot};
+pub use shell::{Prompt, TRAY_MENU_TITLE, TrayMenu};
+pub use state::{Action, AppState, Notice, Page, Slot, Task};
 pub use updater::UpdateStatus;
 
-use crate::platform::DnsBackend;
-use eframe::egui;
+use crate::domain::{CloseAction, CloseStep};
+use crate::platform::{DnsBackend, MainWindow};
+use eframe::egui::{self, ViewportCommand};
+use shell::Shell;
 use std::sync::{Arc, mpsc};
 use worker::{Job, Outcome};
 
@@ -19,14 +23,20 @@ pub struct DnsApp {
     state: AppState,
     backend: Arc<dyn DnsBackend>,
     pending: Option<mpsc::Receiver<Outcome>>,
+    shell: Shell,
 }
 
 impl DnsApp {
-    pub fn new(ctx: egui::Context, backend: Arc<dyn DnsBackend>) -> Self {
+    pub fn new(ctx: egui::Context, backend: Arc<dyn DnsBackend>, window: MainWindow) -> Self {
+        let shell = Shell::new(&ctx, window);
         let mut app = Self {
-            state: AppState::default(),
+            state: AppState {
+                tray_available: shell.has_tray(),
+                ..AppState::default()
+            },
             backend,
             pending: None,
+            shell,
         };
         crate::update::cleanup();
         if app.state.settings.check_on_startup {
@@ -64,6 +74,27 @@ impl DnsApp {
                 let text = arboard::Clipboard::new().and_then(|mut c| c.get_text());
                 return self.state.paste(slot, &text.unwrap_or_default());
             }
+            Action::SetOnClose(choice) => {
+                self.state.settings.close_action = choice;
+                return self.state.save_settings();
+            }
+            Action::ChooseClose(choice) => return self.choose_close(ctx, choice),
+            Action::ConfirmExit => return self.confirm_exit(ctx),
+            Action::DismissPrompt => return self.state.prompt = None,
+            Action::OpenWindow => return self.open_window(),
+            Action::OpenSettings => {
+                self.state.page = Page::Settings;
+                self.state.showing_log = false;
+                return self.open_window();
+            }
+            Action::StopTask => {
+                return match self.state.running_task() {
+                    Some(Task::Test) => self.dispatch(ctx, Action::StopScan),
+                    Some(Task::Download) => self.dispatch(ctx, Action::CancelDownload),
+                    None => {}
+                };
+            }
+            Action::Exit => return self.exit(ctx),
             Action::Refresh => Job::Refresh,
             Action::Apply => match self.state.config() {
                 Ok(config) => Job::Apply(vec![config]),
@@ -95,6 +126,7 @@ impl DnsApp {
             }
         };
         self.state.busy = true;
+        self.state.writing = !matches!(job, Job::Refresh);
         self.state.notice = None;
         self.pending = Some(worker::spawn(
             ctx.clone(),
@@ -109,7 +141,8 @@ impl DnsApp {
             return;
         };
         match installer.run() {
-            Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            // The installer has started, so there is nothing left to ask.
+            Ok(()) => self.shell.quit(ctx),
             Err(e) => {
                 let message = format!("Could not start the update: {e}");
                 crate::journal::add(format!("Error: {message}"));
@@ -117,6 +150,74 @@ impl DnsApp {
                 self.state.notice = Some(Notice::Error(message));
             }
         }
+    }
+
+    fn open_window(&mut self) {
+        self.shell.show();
+    }
+
+    /// The close button, Alt+F4 or the taskbar.
+    fn close_requested(&mut self, ctx: &egui::Context) {
+        let settings = &self.state.settings;
+        let task = self.state.running_task().is_some();
+        let step = settings.close_action.step(self.shell.has_tray(), task);
+        self.follow(ctx, step, false);
+    }
+
+    /// "Exit" in the tray menu: the user has already chosen to leave.
+    fn exit(&mut self, ctx: &egui::Context) {
+        let task = self.state.running_task().is_some();
+        self.follow(ctx, CloseStep::exit(task), false);
+    }
+
+    fn choose_close(&mut self, ctx: &egui::Context, choice: CloseAction) {
+        let remember = matches!(self.state.prompt, Some(Prompt::Close { remember: true }));
+        self.state.prompt = None;
+        let task = self.state.running_task().is_some();
+        if choice == CloseAction::Tray {
+            if remember {
+                self.remember(choice);
+            }
+            self.follow(ctx, CloseStep::Hide, false);
+        } else {
+            self.follow(ctx, CloseStep::exit(task), remember);
+        }
+    }
+
+    /// `remember` stores "Exit" once leaving is certain.
+    fn follow(&mut self, ctx: &egui::Context, step: CloseStep, remember: bool) {
+        match step {
+            CloseStep::Choose => self.ask(Prompt::Close { remember: false }),
+            CloseStep::ConfirmStop => self.ask(Prompt::StopTask { remember }),
+            CloseStep::Hide => {
+                self.state.prompt = None;
+                self.shell.hide();
+            }
+            CloseStep::Exit => {
+                if remember {
+                    self.remember(CloseAction::Exit);
+                }
+                self.shell.quit(ctx);
+            }
+        }
+    }
+
+    /// Questions are drawn inside the window, so it has to be visible.
+    fn ask(&mut self, prompt: Prompt) {
+        // A repeated close must not reset the choices already on screen.
+        self.state.prompt.get_or_insert(prompt);
+        self.shell.show();
+    }
+
+    fn confirm_exit(&mut self, ctx: &egui::Context) {
+        if let Some(Prompt::StopTask { remember }) = self.state.prompt.take() {
+            self.follow(ctx, CloseStep::Exit, remember);
+        }
+    }
+
+    fn remember(&mut self, choice: CloseAction) {
+        self.state.settings.close_action = choice;
+        self.state.save_settings();
     }
 
     fn start_scan(&mut self, ctx: &egui::Context) {
@@ -144,6 +245,7 @@ impl DnsApp {
             }
         }
         self.state.busy = false;
+        self.state.writing = false;
         self.pending = None;
     }
 }
@@ -154,9 +256,27 @@ impl eframe::App for DnsApp {
         [0.0; 4]
     }
 
+    /// Runs even while the window is hidden, so background work keeps going.
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.poll();
+        self.shell.prepare_menu_window();
+        if ctx.input(|i| i.viewport().close_requested()) && !self.shell.is_quitting() {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.close_requested(ctx);
+        }
+        if let Some(menu) = self.shell.menu_request(ctx) {
+            self.state.tray_menu = Some(menu);
+            // The menu shows the current DNS, which may have changed meanwhile.
+            if self.pending.is_none() {
+                self.dispatch(ctx, Action::Refresh);
+            }
+        }
+        // A DNS change in progress is finished before leaving.
+        self.shell.finish_quit(ctx, self.pending.is_none());
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.poll();
         let page = self.state.page;
         let action = crate::ui::show(ui, &mut self.state);
         // A VPN or cable may have changed since the scanner was last open.

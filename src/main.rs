@@ -13,7 +13,7 @@ fn main() -> eframe::Result {
     // Checked before elevating, so a second copy never shows a UAC prompt.
     // The claim is released again to let the elevated copy take it.
     if platform::claim_instance().is_none() {
-        platform::show_already_running();
+        restore_running_copy();
         return Ok(());
     }
     // An elevated copy takes over if the user accepts the UAC prompt.
@@ -22,7 +22,7 @@ fn main() -> eframe::Result {
     }
     // Held until the app exits.
     let Some(_instance) = platform::claim_instance() else {
-        platform::show_already_running();
+        restore_running_copy();
         return Ok(());
     };
     let options = eframe::NativeOptions {
@@ -55,7 +55,15 @@ fn main() -> eframe::Result {
             Ok(Box::new(app::DnsApp::new(
                 cc.egui_ctx.clone(),
                 platform::backend(),
+                platform::MainWindow::new(cc),
             )))
         }),
     )
+}
+
+/// Brings the running copy forward, or says why nothing else happens.
+fn restore_running_copy() {
+    if !platform::signal_restore() {
+        platform::show_already_running();
+    }
 }

@@ -118,11 +118,18 @@ pub fn paint_window_shadow(painter: &egui::Painter, window: egui::Rect) {
     }
 }
 
+/// Dims the window behind a modal.
+pub const SCRIM: Color32 = Color32::from_black_alpha(150);
 pub const RADIUS: f32 = 10.0;
 pub const CARD_RADIUS: f32 = 14.0;
 pub const HOVER: f32 = 0.06;
 pub const ANIM: f32 = 0.12;
 pub const PAGE: f32 = 0.2;
+/// A menu appearing under the cursor has to feel immediate.
+pub const MENU: f32 = 0.15;
+/// How far the menu rises while appearing.
+pub const MENU_RISE: f32 = 14.0;
+pub const MENU_BORDER: f32 = 1.5;
 
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;

@@ -1,8 +1,9 @@
 use super::scanner::ScannerState;
+use super::shell::{Prompt, TrayMenu};
 use super::store;
-use super::updater::Updater;
+use super::updater::{UpdateStatus, Updater};
 use super::worker::Outcome;
-use crate::domain::{DnsConfig, DnsStatus, IpFamily, Settings, ThemeChoice};
+use crate::domain::{CloseAction, DnsConfig, DnsStatus, IpFamily, Settings, ThemeChoice};
 
 pub enum Action {
     Refresh,
@@ -22,6 +23,22 @@ pub enum Action {
     AddProvider,
     RemoveProvider(String),
     EditProvider(String),
+    SetOnClose(CloseAction),
+    /// The answer to "tray or exit".
+    ChooseClose(CloseAction),
+    ConfirmExit,
+    DismissPrompt,
+    OpenWindow,
+    OpenSettings,
+    StopTask,
+    Exit,
+}
+
+/// Work that exiting would interrupt.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Task {
+    Test,
+    Download,
 }
 
 /// A text field the clipboard can be pasted into.
@@ -58,6 +75,8 @@ pub struct AppState {
     pub status: DnsStatus,
     pub notice: Option<Notice>,
     pub busy: bool,
+    /// The running job changes DNS, not only reads it.
+    pub writing: bool,
     pub updater: Updater,
     pub settings: Settings,
     /// The activity log is open on top of the settings.
@@ -67,6 +86,9 @@ pub struct AppState {
     pub paste_error: Option<(Slot, String)>,
     pub page: Page,
     pub scanner: ScannerState,
+    pub prompt: Option<Prompt>,
+    pub tray_menu: Option<TrayMenu>,
+    pub tray_available: bool,
 }
 
 impl Default for AppState {
@@ -79,6 +101,7 @@ impl Default for AppState {
             status: DnsStatus::default(),
             notice: None,
             busy: false,
+            writing: false,
             updater: Updater::default(),
             settings: store::load_settings(),
             showing_log: false,
@@ -86,6 +109,9 @@ impl Default for AppState {
             paste_error: None,
             page: Page::Dns,
             scanner: ScannerState::new(store::load()),
+            prompt: None,
+            tray_menu: None,
+            tray_available: false,
         }
     }
 }
@@ -94,6 +120,16 @@ impl AppState {
     pub fn config(&self) -> Result<DnsConfig, String> {
         let [primary, secondary] = &self.inputs[self.family as usize];
         DnsConfig::parse(self.family, primary, secondary)
+    }
+
+    pub fn running_task(&self) -> Option<Task> {
+        if self.scanner.scan.is_some() {
+            Some(Task::Test)
+        } else if matches!(self.updater.status, UpdateStatus::Downloading { .. }) {
+            Some(Task::Download)
+        } else {
+            None
+        }
     }
 
     /// The new version to offer in the header, unless the user skipped it.

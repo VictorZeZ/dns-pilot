@@ -3,7 +3,7 @@ use super::dns_page::{feedback, muted};
 use super::widgets::{self, Segment};
 use super::{log_page, pager, theme};
 use crate::app::{Action, AppState, UpdateStatus};
-use crate::domain::ThemeChoice;
+use crate::domain::{CloseAction, ThemeChoice};
 use crate::update::REPOSITORY;
 use eframe::egui::{self, RichText, Ui};
 
@@ -26,6 +26,7 @@ fn options(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
         .auto_shrink(false)
         .show(ui, |ui| {
             widgets::card(ui, |ui| appearance(ui, state, action));
+            widgets::card(ui, |ui| closing(ui, state, action));
             widgets::card(ui, |ui| updates(ui, state, action));
             widgets::card(ui, |ui| about(ui, state));
             feedback(ui, state);
@@ -47,6 +48,21 @@ fn appearance(ui: &mut Ui, state: &AppState, action: &mut Option<Action>) {
     let selected = ThemeChoice::ALL.iter().position(|t| *t == current);
     if let Some(i) = widgets::segmented(ui, &segments, selected.unwrap_or(0)) {
         *action = Some(Action::SetTheme(ThemeChoice::ALL[i]));
+    }
+}
+
+fn closing(ui: &mut Ui, state: &AppState, action: &mut Option<Action>) {
+    muted(ui, "When closing the window");
+    let current = state.settings.close_action;
+    let segments = CloseAction::ALL.map(|choice| Segment {
+        locked: choice == current,
+        enabled: state.tray_available || choice != CloseAction::Tray,
+        disabled_hint: "The tray icon is not available",
+        ..Segment::new(choice.label())
+    });
+    let selected = CloseAction::ALL.iter().position(|c| *c == current);
+    if let Some(i) = widgets::segmented(ui, &segments, selected.unwrap_or(0)) {
+        *action = Some(Action::SetOnClose(CloseAction::ALL[i]));
     }
 }
 

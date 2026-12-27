@@ -120,6 +120,8 @@ pub struct Segment<'a> {
     /// Small second line under the label.
     pub hint: Option<String>,
     pub enabled: bool,
+    /// Tooltip that explains a disabled option.
+    pub disabled_hint: &'static str,
     /// Already chosen, so there is nothing to click.
     pub locked: bool,
 }
@@ -130,6 +132,7 @@ impl<'a> Segment<'a> {
             label,
             hint: None,
             enabled: true,
+            disabled_hint: "Not available for this DNS",
             locked: false,
         }
     }
@@ -202,7 +205,7 @@ pub fn segmented(ui: &mut Ui, segments: &[Segment], selected: usize) -> Option<u
             clicked = Some(i);
         }
         if !segment.enabled {
-            response.on_hover_text("Not available for this DNS");
+            response.on_hover_text(segment.disabled_hint);
         }
     }
     clicked

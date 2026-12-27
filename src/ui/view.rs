@@ -1,4 +1,6 @@
-use super::{dns_page, header, nav, pager, scanner_page, settings_page, theme, window};
+use super::{
+    dns_page, header, nav, pager, prompts, scanner_page, settings_page, theme, tray_menu, window,
+};
 use crate::app::{Action, AppState, Page};
 use eframe::egui;
 
@@ -34,6 +36,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) -> Option<Action> {
                 Page::Settings => settings_page::show(ui, state, &mut action),
             },
         );
+        prompts::show(ui, state, &mut action);
     });
+    tray_menu::show(ui.ctx(), state, &mut action);
     action
 }

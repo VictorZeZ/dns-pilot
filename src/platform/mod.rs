@@ -4,7 +4,9 @@ use std::net::UdpSocket;
 use std::sync::Arc;
 
 mod instance;
-pub use instance::{claim_instance, show_already_running};
+pub use instance::{claim_instance, listen_for_restore, show_already_running, signal_restore};
+mod tray;
+pub use tray::{MainWindow, Tray, TrayEvent, WorkArea, make_bare_popup, work_area};
 
 #[cfg(not(windows))]
 mod unsupported;

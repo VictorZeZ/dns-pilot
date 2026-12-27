@@ -12,4 +12,4 @@ pub use probe::{Depth, PARALLEL, Stats, dns_query, is_dns_answer};
 pub use progress::Progress;
 pub use provider::{FamilyChoice, InvalidProvider, Kind, Provider, same_name};
 pub use quality::{Grade, Quality};
-pub use settings::{Settings, ThemeChoice};
+pub use settings::{CloseAction, CloseStep, Settings, ThemeChoice};

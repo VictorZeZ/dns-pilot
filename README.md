@@ -12,6 +12,7 @@ A small, clean DNS changer written in Rust with [egui](https://github.com/emilk/
   sets the selected one (IPv4, IPv6 or both)
 - Add and edit your own DNS servers
 - Light, dark and system themes
+- Tray icon with its own menu; closing can ask, minimize to the tray or exit
 - Settings page with update controls and the activity log
 
 ## Requirements
