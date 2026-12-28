@@ -1,6 +1,6 @@
 use crate::domain::{DnsConfig, DnsStatus, IpFamily, Link};
 use crate::error::Result;
-use std::net::UdpSocket;
+use socket2::Socket;
 use std::sync::Arc;
 
 mod instance;
@@ -54,7 +54,7 @@ pub fn remove_native_shadow(cc: &eframe::CreationContext<'_>) {
 }
 
 /// Keeps a socket's traffic on one adapter, so a VPN cannot capture the test.
-pub fn use_interface(socket: &UdpSocket, index: u32, ipv6: bool) -> std::io::Result<()> {
+pub fn use_interface(socket: &Socket, index: u32, ipv6: bool) -> std::io::Result<()> {
     #[cfg(windows)]
     return windows::use_interface(socket, index, ipv6);
     #[cfg(not(windows))]

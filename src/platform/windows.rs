@@ -2,6 +2,7 @@ use super::DnsBackend;
 use crate::domain::{DnsConfig, DnsStatus, IpFamily, Link};
 use crate::error::{Error, Result};
 use ipconfig::{Adapter, IfType, OperStatus};
+use socket2::Socket;
 use std::ffi::OsString;
 use std::net::{IpAddr, UdpSocket};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
@@ -145,7 +146,7 @@ fn hardware_index(alias: &str) -> Option<u32> {
     (found && hardware).then_some(row.InterfaceIndex)
 }
 
-pub fn use_interface(socket: &UdpSocket, index: u32, ipv6: bool) -> std::io::Result<()> {
+pub fn use_interface(socket: &Socket, index: u32, ipv6: bool) -> std::io::Result<()> {
     // Windows expects network byte order for IPv4 only.
     let (level, option, value) = if ipv6 {
         (IPPROTO_IPV6, IPV6_UNICAST_IF, index)

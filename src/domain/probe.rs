@@ -86,12 +86,17 @@ impl Stats {
     }
 }
 
-/// A recursive A-record query.
+/// The scanner's query for one of the popular names.
 pub fn dns_query(id: u16, sample: u32) -> Vec<u8> {
+    a_query(id, HOSTS[sample as usize % HOSTS.len()])
+}
+
+/// A recursive A-record query for an already validated host name.
+pub fn a_query(id: u16, host: &str) -> Vec<u8> {
     let mut packet = id.to_be_bytes().to_vec();
     // Flags: recursion desired. Counts: one question, nothing else.
     packet.extend([1, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
-    for label in HOSTS[sample as usize % HOSTS.len()].split('.') {
+    for label in host.split('.') {
         packet.push(label.len() as u8);
         packet.extend(label.bytes());
     }
@@ -103,13 +108,22 @@ pub fn dns_query(id: u16, sample: u32) -> Vec<u8> {
 /// True for a successful response to this id that holds a public address.
 /// Empty replies and the private addresses of poisoned answers do not count.
 pub fn is_dns_answer(id: u16, reply: &[u8]) -> bool {
+    public_addresses(id, reply).is_some_and(|list| !list.is_empty())
+}
+
+/// The public addresses in a response to this id. Empty when the server
+/// refused or poisoned the answer; None when this is not a complete response.
+pub fn public_addresses(id: u16, reply: &[u8]) -> Option<Vec<Ipv4Addr>> {
     let [high, low, flags, code, ..] = reply else {
-        return false;
+        return None;
     };
-    u16::from_be_bytes([*high, *low]) == id
-        && flags & 0x80 != 0
-        && code & 0x0F == 0
-        && has_public_address(reply).unwrap_or(false)
+    if u16::from_be_bytes([*high, *low]) != id || flags & 0x80 == 0 {
+        return None;
+    }
+    if code & 0x0F != 0 {
+        return Some(Vec::new());
+    }
+    read_addresses(reply)
 }
 
 fn word(packet: &[u8], at: usize) -> Option<u16> {
@@ -130,7 +144,8 @@ fn skip_name(packet: &[u8], mut at: usize) -> Option<usize> {
 }
 
 /// None when the packet is cut short.
-fn has_public_address(packet: &[u8]) -> Option<bool> {
+fn read_addresses(packet: &[u8]) -> Option<Vec<Ipv4Addr>> {
+    let mut found = Vec::new();
     let mut at = 12;
     for _ in 0..word(packet, 4)? {
         at = skip_name(packet, at)? + 4;
@@ -143,11 +158,11 @@ fn has_public_address(packet: &[u8]) -> Option<bool> {
             && let Ok(octets) = <[u8; 4]>::try_from(data)
             && is_public(Ipv4Addr::from(octets))
         {
-            return Some(true);
+            found.push(Ipv4Addr::from(octets));
         }
         at += 10 + length;
     }
-    Some(false)
+    Some(found)
 }
 
 fn is_public(ip: Ipv4Addr) -> bool {

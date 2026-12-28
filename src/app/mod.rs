@@ -1,3 +1,8 @@
+// The Finder tab that drives these arrives in the next stage.
+#[allow(dead_code, reason = "no UI yet")]
+mod finder_scan;
+#[allow(dead_code, reason = "no UI yet")]
+mod reach;
 mod scan;
 mod scanner;
 mod shell;

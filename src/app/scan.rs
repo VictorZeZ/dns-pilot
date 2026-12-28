@@ -2,6 +2,7 @@
 use crate::domain::{Depth, Link, PARALLEL, Stats, dns_query, is_dns_answer};
 use crate::platform::{self, DnsBackend};
 use eframe::egui;
+use socket2::SockRef;
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -75,7 +76,8 @@ pub fn start(
     Scan { events, stop }
 }
 
-fn connect(ip: IpAddr, index: Option<u32>) -> std::io::Result<UdpSocket> {
+/// A UDP socket to a DNS server that stays on the given adapter.
+pub(super) fn connect(ip: IpAddr, index: Option<u32>) -> std::io::Result<UdpSocket> {
     let any: IpAddr = if ip.is_ipv4() {
         Ipv4Addr::UNSPECIFIED.into()
     } else {
@@ -83,7 +85,7 @@ fn connect(ip: IpAddr, index: Option<u32>) -> std::io::Result<UdpSocket> {
     };
     let socket = UdpSocket::bind(SocketAddr::new(any, 0))?;
     if let Some(index) = index {
-        platform::use_interface(&socket, index, ip.is_ipv6())?;
+        platform::use_interface(&SockRef::from(&socket), index, ip.is_ipv6())?;
     }
     let target = match ip {
         // A router's link-local address is meaningless without its interface.

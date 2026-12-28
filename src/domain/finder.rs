@@ -90,6 +90,135 @@ pub fn parse_profiles(json: &str) -> Result<Vec<Profile>, String> {
     Ok(profiles)
 }
 
+/// The step at which a host could not be reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// The DNS server did not answer.
+    NoDnsReply,
+    /// The DNS server refused the name or gave no public address.
+    NoAddress,
+    Connect,
+    Tls,
+    NoHttpReply,
+}
+
+/// What happened when one host was checked through one DNS.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HostResult {
+    Failed(Failure),
+    Reached {
+        /// Only for HTTPS checks.
+        status: Option<u16>,
+        ms: f32,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Blocked,
+    /// Every host answered; only playing the game can confirm it.
+    Likely,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Problem {
+    Unreachable(Failure),
+    /// The server answered, but turned this connection away.
+    Refused(u16),
+}
+
+/// How one DNS did for one game. Hosts are indexes into the profile.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Report {
+    pub verdict: Verdict,
+    pub problems: Vec<(usize, Problem)>,
+    /// Hosts that answered 403 to every DNS, which may or may not be a block.
+    pub unclear: Vec<usize>,
+    /// Average time to answer, for ranking; None when nothing answered.
+    pub average_ms: Option<f32>,
+}
+
+const FORBIDDEN: u16 = 403;
+const LEGALLY_UNAVAILABLE: u16 = 451;
+
+/// The status code from the start of an HTTP/1 response.
+pub fn http_status(head: &[u8]) -> Option<u16> {
+    let code = head.strip_prefix(b"HTTP/1.")?.get(2..5)?;
+    let code = std::str::from_utf8(code).ok()?.parse().ok()?;
+    (100..600).contains(&code).then_some(code)
+}
+
+/// Judges each DNS from `results[dns][host]`. They are judged together because
+/// many servers answer 403 to a bare request: it only means a block when the
+/// same host accepts the request through another DNS.
+pub fn judge(results: &[Vec<HostResult>]) -> Vec<Report> {
+    let accepted = |host: usize| {
+        results.iter().any(|row| {
+            matches!(
+                row.get(host),
+                Some(HostResult::Reached { status: Some(code), .. })
+                    if ![FORBIDDEN, LEGALLY_UNAVAILABLE].contains(code)
+            )
+        })
+    };
+    results
+        .iter()
+        .map(|row| {
+            let mut problems = Vec::new();
+            let mut unclear = Vec::new();
+            let mut times = Vec::new();
+            for (host, result) in row.iter().enumerate() {
+                match *result {
+                    HostResult::Failed(failure) => {
+                        problems.push((host, Problem::Unreachable(failure)));
+                    }
+                    HostResult::Reached { status, ms } => {
+                        times.push(ms);
+                        match status {
+                            Some(LEGALLY_UNAVAILABLE) => {
+                                problems.push((host, Problem::Refused(LEGALLY_UNAVAILABLE)));
+                            }
+                            Some(FORBIDDEN) if accepted(host) => {
+                                problems.push((host, Problem::Refused(FORBIDDEN)));
+                            }
+                            Some(FORBIDDEN) => unclear.push(host),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            // Nothing checked is not a success.
+            let verdict = if problems.is_empty() && !row.is_empty() {
+                Verdict::Likely
+            } else {
+                Verdict::Blocked
+            };
+            let average_ms =
+                (!times.is_empty()).then(|| times.iter().sum::<f32>() / times.len() as f32);
+            Report {
+                verdict,
+                problems,
+                unclear,
+                average_ms,
+            }
+        })
+        .collect()
+}
+
+/// Hosts that no tested DNS got through, so changing DNS among them is no help.
+pub fn unfixable(reports: &[Report]) -> Vec<usize> {
+    let Some((first, rest)) = reports.split_first() else {
+        return Vec::new();
+    };
+    let fails = |report: &Report, host| report.problems.iter().any(|(h, _)| *h == host);
+    first
+        .problems
+        .iter()
+        .map(|(host, _)| *host)
+        .filter(|host| rest.iter().all(|report| fails(report, *host)))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,5 +267,40 @@ mod tests {
         let one = list("a", "a.com", 443);
         let entry = one.trim_start_matches('[').trim_end_matches(']');
         assert!(parse_profiles(&format!("[{entry},{entry}]")).is_err());
+    }
+
+    fn reached(status: u16) -> HostResult {
+        HostResult::Reached {
+            status: Some(status),
+            ms: 10.0,
+        }
+    }
+
+    #[test]
+    fn reads_the_http_status() {
+        assert_eq!(http_status(b"HTTP/1.1 403"), Some(403));
+        assert_eq!(http_status(b"HTTP/1.0 200 OK"), Some(200));
+        assert_eq!(http_status(b"SSH-2.0-abcde"), None);
+        assert_eq!(http_status(b"HTTP/1.1 4"), None);
+    }
+
+    #[test]
+    fn a_403_blocks_only_when_another_dns_is_accepted() {
+        let reports = judge(&[vec![reached(403)], vec![reached(404)]]);
+        assert_eq!(reports[0].verdict, Verdict::Blocked);
+        assert_eq!(reports[1].verdict, Verdict::Likely);
+        let alone = judge(&[vec![reached(403)], vec![reached(403)]]);
+        assert_eq!(alone[0].verdict, Verdict::Likely);
+        assert_eq!(alone[0].unclear, [0]);
+        assert_eq!(judge(&[vec![reached(451)]])[0].verdict, Verdict::Blocked);
+    }
+
+    #[test]
+    fn reports_hosts_no_dns_can_fix() {
+        let down = HostResult::Failed(Failure::Connect);
+        let reports = judge(&[vec![down, down], vec![down, reached(200)]]);
+        assert_eq!(unfixable(&reports), [0]);
+        assert!(unfixable(&[]).is_empty());
+        assert_eq!(judge(&[Vec::new()])[0].verdict, Verdict::Blocked);
     }
 }
