@@ -1,4 +1,7 @@
 mod dns;
+// The finder's engine and tab arrive in later stages.
+#[cfg_attr(not(test), expect(dead_code, reason = "not used outside tests yet"))]
+mod finder;
 mod link;
 mod probe;
 mod progress;

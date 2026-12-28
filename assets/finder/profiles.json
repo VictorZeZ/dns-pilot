@@ -1,0 +1,18 @@
+[
+  {
+    "id": "lol-euw",
+    "name": "League of Legends",
+    "region": "EUW",
+    "hosts": [
+      { "host": "clientconfig.rpg.riotgames.com", "port": 443, "check": "https" },
+      { "host": "auth.riotgames.com", "port": 443, "check": "https" },
+      { "host": "entitlements.auth.riotgames.com", "port": 443, "check": "https" },
+      { "host": "euw1.chat.si.riotgames.com", "port": 5223, "check": "tls" },
+      { "host": "prod.euw1.lol.riotgames.com", "port": 2099, "check": "tls" },
+      { "host": "lq.euw1.lol.riotgames.com", "port": 443, "check": "https" },
+      { "host": "euw-blue.lol.sgp.pvp.net", "port": 443, "check": "https" },
+      { "host": "lol.secure.dyn.riotcdn.net", "port": 443, "check": "https" },
+      { "host": "lol.dyn.riotcdn.net", "port": 443, "check": "https" }
+    ]
+  }
+]
