@@ -4,7 +4,7 @@ use super::theme::{self, ANIM, HOVER, mix};
 use super::widgets::{self, Segment};
 use super::{add_page, pager};
 use crate::app::{Action, AppState, ScannerState};
-use crate::domain::{Depth, FamilyChoice, Grade, Kind, Provider, Quality};
+use crate::domain::{Depth, FamilyChoice, Grade, Kind, Link, Provider, Quality};
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Layout, Rect, RichText, Sense, Ui, pos2, vec2,
 };
@@ -149,7 +149,7 @@ fn apply_bar(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
     if let Some(i) = widgets::segmented(ui, &segments, index.unwrap_or(0)) {
         state.scanner.set_choice(FamilyChoice::ALL[i]);
     }
-    adapter_line(ui, &state.scanner);
+    adapter_line(ui, state.scanner.link.as_ref());
     feedback(ui, state);
     let scanner = &state.scanner;
     if scanner.link.as_ref().is_some_and(|l| l.behind_vpn) {
@@ -169,8 +169,8 @@ fn apply_bar(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
     }
 }
 
-fn adapter_line(ui: &mut Ui, scanner: &ScannerState) {
-    let Some(link) = &scanner.link else {
+pub fn adapter_line(ui: &mut Ui, link: Option<&Link>) {
+    let Some(link) = link else {
         muted(ui, "No internet connection found.");
         return;
     };

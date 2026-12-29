@@ -4,6 +4,8 @@ use eframe::egui::{
     self, Align, CornerRadius, Image, Layout, Sense, Ui, ViewportCommand, include_image,
 };
 
+const PING_SIZE: egui::Vec2 = egui::vec2(66.0, 20.0);
+
 /// Custom title bar that replaces the Windows one.
 pub fn show(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
     let ctx = ui.ctx().clone();
@@ -28,6 +30,8 @@ pub fn show(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
         {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
+        let offered = state.offered_version().is_some();
+        ping(ui, bar, offered, state.ping_ms);
         ui.horizontal(|ui| {
             ui.set_height(36.0);
             ui.add(
@@ -57,6 +61,31 @@ pub fn show(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
             });
         });
     });
+}
+
+/// Live ping in the middle of the title bar.
+fn ping(ui: &mut Ui, bar: egui::Rect, offered: bool, ping_ms: Option<u32>) {
+    // The update buttons take the middle, so make way for them.
+    let shift = if offered { -48.0 } else { 0.0 };
+    let area = egui::Rect::from_center_size(bar.center() + egui::vec2(shift, 0.0), PING_SIZE);
+    let colors = theme::colors();
+    let icon = egui::Rect::from_center_size(
+        area.left_center() + egui::vec2(8.0, 0.0),
+        egui::vec2(14.0, 14.0),
+    );
+    Image::new(include_image!("../../assets/ping.svg"))
+        .tint(colors.muted)
+        .paint_at(ui, icon);
+    let text = ping_ms.map_or_else(|| "— ms".to_owned(), |ms| format!("{ms} ms"));
+    ui.painter().text(
+        area.left_center() + egui::vec2(20.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        text,
+        egui::FontId::proportional(13.0),
+        colors.text,
+    );
+    ui.interact(area, ui.scope_id().with("ping"), Sense::hover())
+        .on_hover_text("Internet ping right now, through your VPN if one is on");
 }
 
 /// The two small buttons shown while a new version waits for a decision.

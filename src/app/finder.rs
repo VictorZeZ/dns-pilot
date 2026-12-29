@@ -32,6 +32,8 @@ struct Search {
     /// `results[dns][host]`, with the hosts of all profiles in a row.
     results: Vec<Vec<Option<HostResult>>>,
     done: usize,
+    /// The DNS and host that reported last.
+    latest: (usize, usize),
 }
 
 pub struct Finder {
@@ -73,6 +75,17 @@ impl Finder {
             let total: usize = s.results.iter().map(Vec::len).sum();
             s.done as f32 / total.max(1) as f32
         })
+    }
+
+    /// What the running search is doing.
+    pub fn activity(&self) -> Option<String> {
+        let search = self.search.as_ref()?;
+        let total: usize = search.results.iter().map(Vec::len).sum();
+        let (dns, host) = search.latest;
+        let name = &search.dns.get(dns)?.1;
+        let mut hosts = search.profiles.iter().flat_map(|p| &p.hosts);
+        let host = &hosts.nth(host)?.host;
+        Some(format!("{} of {total}: {name}, {host}", search.done))
     }
 
     pub fn supports(&self, game: &str) -> bool {
@@ -118,6 +131,7 @@ impl Finder {
             profiles,
             results,
             done: 0,
+            latest: (0, 0),
         });
     }
 
@@ -145,6 +159,7 @@ impl Finder {
                     if let Some(slot) = slot.and_then(|row| row.get_mut(host)) {
                         *slot = Some(result);
                         search.done += 1;
+                        search.latest = (candidate, host);
                     }
                 }
                 Ok(Event::Failed(message)) => {
@@ -159,10 +174,44 @@ impl Finder {
             return false;
         };
         self.findings = findings(search.dns, search.profiles, &search.results);
+        if let Some(findings) = &self.findings {
+            log(findings, &search.results);
+        }
         if self.findings.is_none() && self.error.is_none() {
             self.error = Some("The search ended early. Try again.".into());
         }
         self.findings.is_some()
+    }
+}
+
+/// One line per DNS with every host's answer, to copy from the activity log.
+fn log(findings: &Findings, results: &[Vec<Option<HostResult>>]) {
+    let hosts: Vec<&HostCheck> = findings
+        .games
+        .iter()
+        .flat_map(|g| &g.profile.hosts)
+        .collect();
+    for standing in findings.ranking.iter().rev() {
+        let (Some((_, name)), Some(row)) =
+            (findings.dns.get(standing.dns), results.get(standing.dns))
+        else {
+            continue;
+        };
+        let answers: Vec<String> = hosts
+            .iter()
+            .zip(row.iter().flatten())
+            .map(|(h, result)| format!("{}={}", h.host, short(*result)))
+            .collect();
+        crate::journal::add(format!("{name}: {}", answers.join(" ")));
+    }
+}
+
+fn short(result: HostResult) -> String {
+    match result {
+        HostResult::Failed(failure) => format!("{failure:?}"),
+        HostResult::Reached { status, .. } => {
+            status.map_or_else(|| "ok".to_owned(), |code| code.to_string())
+        }
     }
 }
 
@@ -185,7 +234,7 @@ fn findings(
             .map(|row| row.get(first..end).map(<[_]>::to_vec))
             .collect::<Option<_>>()?;
         games.push(GameFindings {
-            reports: judge(&part),
+            reports: judge(&profile.hosts, &part),
             profile,
         });
         first = end;

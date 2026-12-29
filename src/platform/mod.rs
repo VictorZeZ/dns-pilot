@@ -1,7 +1,10 @@
 use crate::domain::{DnsConfig, DnsStatus, IpFamily, Link};
 use crate::error::Result;
 use socket2::Socket;
+use std::net::Ipv4Addr;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 mod instance;
 pub use instance::{claim_instance, listen_for_restore, show_already_running, signal_restore};
@@ -51,6 +54,30 @@ pub fn remove_native_shadow(cc: &eframe::CreationContext<'_>) {
     }
     #[cfg(not(windows))]
     let _ = cc;
+}
+
+/// One ICMP echo along the normal route, so a VPN is included. None when it
+/// is lost.
+pub fn ping(target: Ipv4Addr, timeout: Duration) -> Option<u32> {
+    #[cfg(windows)]
+    return windows::ping(target, timeout);
+    #[cfg(not(windows))]
+    {
+        let _ = (target, timeout);
+        None
+    }
+}
+
+/// Riot's description of the League install, and the default install folder.
+pub fn league_locations() -> (PathBuf, PathBuf) {
+    let data = std::env::var_os("ProgramData").unwrap_or_else(|| r"C:\ProgramData".into());
+    let product = "league_of_legends.live";
+    let metadata = PathBuf::from(data)
+        .join("Riot Games")
+        .join("Metadata")
+        .join(product)
+        .join(format!("{product}.product_settings.yaml"));
+    (metadata, PathBuf::from(r"C:\Riot Games\League of Legends"))
 }
 
 /// Keeps a socket's traffic on one adapter, so a VPN cannot capture the test.

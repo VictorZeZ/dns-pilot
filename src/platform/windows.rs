@@ -4,15 +4,18 @@ use crate::error::{Error, Result};
 use ipconfig::{Adapter, IfType, OperStatus};
 use socket2::Socket;
 use std::ffi::OsString;
-use std::net::{IpAddr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::AsRawSocket;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::Duration;
+use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
 use windows_sys::Win32::Globalization::{CP_OEMCP, MultiByteToWideChar};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
-    ConvertInterfaceAliasToLuid, GetIfEntry2, MIB_IF_ROW2,
+    ConvertInterfaceAliasToLuid, GetIfEntry2, ICMP_ECHO_REPLY, IcmpCloseHandle, IcmpCreateFile,
+    IcmpSendEcho, MIB_IF_ROW2,
 };
 use windows_sys::Win32::Networking::WinSock::{
     IP_UNICAST_IF, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF, SOCKET, setsockopt,
@@ -168,6 +171,40 @@ pub fn use_interface(socket: &Socket, index: u32, ipv6: bool) -> std::io::Result
     } else {
         Err(std::io::Error::last_os_error())
     }
+}
+
+pub fn ping(target: Ipv4Addr, timeout: Duration) -> Option<u32> {
+    const DATA: [u8; 32] = [0; 32];
+    /// Room for one reply, the echoed data and an ICMP error.
+    #[repr(C)]
+    struct Reply {
+        echo: ICMP_ECHO_REPLY,
+        extra: [u8; DATA.len() + 8],
+    }
+    // SAFETY: takes no arguments.
+    let handle = unsafe { IcmpCreateFile() };
+    if handle == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    // SAFETY: Reply is plain data for which all zeroes is valid.
+    let mut reply: Reply = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle is open, and both buffers are valid for the sizes
+    // passed. The address is already in network byte order in memory.
+    let count = unsafe {
+        IcmpSendEcho(
+            handle,
+            u32::from_ne_bytes(target.octets()),
+            DATA.as_ptr().cast(),
+            DATA.len() as u16,
+            std::ptr::null(),
+            (&raw mut reply).cast(),
+            size_of::<Reply>() as u32,
+            timeout.as_millis() as u32,
+        )
+    };
+    // SAFETY: the handle was opened above and is closed once.
+    unsafe { IcmpCloseHandle(handle) };
+    (count > 0 && reply.echo.Status == 0).then_some(reply.echo.RoundTripTime)
 }
 
 /// One string value of an adapter's TCP/IP settings, split into addresses.

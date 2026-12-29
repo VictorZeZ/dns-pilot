@@ -1,8 +1,9 @@
 //! Game picker, search controls and the ranked results.
 use super::dns_page::{feedback, muted};
+use super::scanner_page::adapter_line;
 use super::settings_page::title;
 use super::{theme, widgets};
-use crate::app::{Action, AppState, Findings, GameFindings};
+use crate::app::{Action, AppState, Findings, GameFindings, MatchStatus};
 use crate::domain::{
     Failure, GAMES, Game, Kind, MAX_SELECTED, Problem, Standing, Verdict, unfixable,
 };
@@ -24,6 +25,10 @@ pub fn show(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
             ui.set_max_width(ui.available_width() - SCROLLBAR);
             games(ui, state);
             controls(ui, state, action);
+            adapter_line(ui, state.scanner.link.as_ref());
+            if state.finder.selected.contains(&"lol") {
+                widgets::card(ui, |ui| match_ping(ui, state.match_status));
+            }
             if let Some(error) = &state.finder.error {
                 ui.label(RichText::new(error).color(theme::colors().danger));
             }
@@ -85,12 +90,35 @@ fn controls(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
             *action = Some(Action::StopSearch);
         }
         widgets::progress_bar(ui, state.finder.progress());
+        if let Some(activity) = state.finder.activity() {
+            let text = RichText::new(activity).small().color(colors.muted);
+            ui.add(egui::Label::new(text).truncate());
+        }
         return;
     }
     let ready = !state.finder.selected.is_empty() && state.scanner.scan.is_none();
     if widgets::button(ui, "Find DNS", colors.accent, width, ready) {
         *action = Some(Action::StartSearch);
     }
+}
+
+/// The ping the game itself measured. DNS plays no part in match traffic.
+fn match_ping(ui: &mut Ui, status: Option<MatchStatus>) {
+    let colors = theme::colors();
+    let (text, color) = match status {
+        Some(MatchStatus { ping, live: true }) => (
+            format!("In match now: {} ms", ping.latest_ms),
+            colors.success,
+        ),
+        Some(MatchStatus { ping, live: false }) => {
+            let text = format!("Last match: {} ms on average", ping.average_ms);
+            (text, colors.text)
+        }
+        None => ("Play a match to see your ping.".to_owned(), colors.muted),
+    };
+    ui.label(RichText::new(text).color(color));
+    let note = "Read from the game’s log. DNS does not change match ping.";
+    ui.label(RichText::new(note).small().color(colors.muted));
 }
 
 fn results(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
@@ -163,12 +191,9 @@ fn heading(
     let games = findings.games.len();
     let (verdict, color) = match standing.likely {
         0 => ("Blocked".to_owned(), colors.danger),
-        n if n == games => ("Likely".to_owned(), colors.success),
-        n => (format!("Likely {n} of {games}"), colors.warning),
+        n if n == games => ("Likely opens".to_owned(), colors.success),
+        n => (format!("Likely opens {n} of {games}"), colors.warning),
     };
-    let ping = standing
-        .average_ms
-        .map_or(String::new(), |ms| format!(", {ms:.0} ms"));
     let mut toggled = false;
     ui.horizontal(|ui| {
         let buttons = SET_WIDTH + DETAILS_WIDTH + 2.0 * ui.spacing().item_spacing.x;
@@ -177,7 +202,7 @@ fn heading(
             ui.set_width(width);
             let label = RichText::new(name).color(colors.text);
             ui.add(egui::Label::new(label).truncate());
-            let summary = RichText::new(format!("{verdict}{ping}"));
+            let summary = RichText::new(verdict);
             ui.label(summary.small().color(color));
         });
         toggled = widgets::compact_button(ui, "Details", colors.field, DETAILS_WIDTH, true);
@@ -208,6 +233,12 @@ fn details(ui: &mut Ui, game: &GameFindings, dns: usize) {
         if let Some(target) = profile.hosts.get(*host) {
             let text = format!("{}: {}", target.host, describe(*problem));
             ui.label(RichText::new(text).small().color(theme::colors().danger));
+        }
+    }
+    for (host, problem) in &report.warnings {
+        if let Some(target) = profile.hosts.get(*host) {
+            let text = format!("Optional {}: {}", target.host, describe(*problem));
+            warning(ui, &text);
         }
     }
     for host in &report.unclear {

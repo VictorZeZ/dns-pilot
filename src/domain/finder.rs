@@ -21,6 +21,10 @@ pub struct HostCheck {
     pub host: String,
     pub port: u16,
     pub check: CheckType,
+    /// Reported, but never blocks: the game opens without it, or the name is
+    /// not confirmed to be in current use.
+    #[serde(default)]
+    pub optional: bool,
 }
 
 /// A game or launcher the finder offers.
@@ -177,6 +181,8 @@ pub enum Problem {
 pub struct Report {
     pub verdict: Verdict,
     pub problems: Vec<(usize, Problem)>,
+    /// Optional hosts that failed.
+    pub warnings: Vec<(usize, Problem)>,
     /// Hosts that answered 403 to every DNS, which may or may not be a block.
     pub unclear: Vec<usize>,
     /// Average time to answer, for ranking; None when nothing answered.
@@ -196,7 +202,7 @@ pub fn http_status(head: &[u8]) -> Option<u16> {
 /// Judges each DNS from `results[dns][host]`. They are judged together because
 /// many servers answer 403 to a bare request: it only means a block when the
 /// same host accepts the request through another DNS.
-pub fn judge(results: &[Vec<HostResult>]) -> Vec<Report> {
+pub fn judge(hosts: &[HostCheck], results: &[Vec<HostResult>]) -> Vec<Report> {
     let accepted = |host: usize| {
         results.iter().any(|row| {
             matches!(
@@ -232,6 +238,9 @@ pub fn judge(results: &[Vec<HostResult>]) -> Vec<Report> {
                     }
                 }
             }
+            let (warnings, problems): (Vec<_>, Vec<_>) = problems
+                .into_iter()
+                .partition(|(host, _)| hosts.get(*host).is_some_and(|h| h.optional));
             // Nothing checked is not a success.
             let verdict = if problems.is_empty() && !row.is_empty() {
                 Verdict::Likely
@@ -243,6 +252,7 @@ pub fn judge(results: &[Vec<HostResult>]) -> Vec<Report> {
             Report {
                 verdict,
                 problems,
+                warnings,
                 unclear,
                 average_ms,
             }
@@ -258,6 +268,7 @@ pub struct Standing {
     /// Games for which the verdict is `Likely`.
     pub likely: usize,
     pub problems: usize,
+    pub warnings: usize,
     pub average_ms: Option<f32>,
 }
 
@@ -275,7 +286,8 @@ pub fn rank(games: &[Vec<Report>]) -> Vec<Standing> {
                     .clone()
                     .filter(|r| r.verdict == Verdict::Likely)
                     .count(),
-                problems: reports.map(|r| r.problems.len()).sum(),
+                problems: reports.clone().map(|r| r.problems.len()).sum(),
+                warnings: reports.map(|r| r.warnings.len()).sum(),
                 average_ms: (!times.is_empty())
                     .then(|| times.iter().sum::<f32>() / times.len() as f32),
             }
@@ -286,6 +298,7 @@ pub fn rank(games: &[Vec<Report>]) -> Vec<Standing> {
         b.likely
             .cmp(&a.likely)
             .then(a.problems.cmp(&b.problems))
+            .then(a.warnings.cmp(&b.warnings))
             .then(time(a).total_cmp(&time(b)))
     });
     list
@@ -372,22 +385,25 @@ mod tests {
 
     #[test]
     fn a_403_blocks_only_when_another_dns_is_accepted() {
-        let reports = judge(&[vec![reached(403)], vec![reached(404)]]);
+        let reports = judge(&[], &[vec![reached(403)], vec![reached(404)]]);
         assert_eq!(reports[0].verdict, Verdict::Blocked);
         assert_eq!(reports[1].verdict, Verdict::Likely);
-        let alone = judge(&[vec![reached(403)], vec![reached(403)]]);
+        let alone = judge(&[], &[vec![reached(403)], vec![reached(403)]]);
         assert_eq!(alone[0].verdict, Verdict::Likely);
         assert_eq!(alone[0].unclear, [0]);
-        assert_eq!(judge(&[vec![reached(451)]])[0].verdict, Verdict::Blocked);
+        assert_eq!(
+            judge(&[], &[vec![reached(451)]])[0].verdict,
+            Verdict::Blocked
+        );
     }
 
     #[test]
     fn reports_hosts_no_dns_can_fix() {
         let down = HostResult::Failed(Failure::Connect);
-        let reports = judge(&[vec![down, down], vec![down, reached(200)]]);
+        let reports = judge(&[], &[vec![down, down], vec![down, reached(200)]]);
         assert_eq!(unfixable(&reports), [0]);
         assert!(unfixable(&[]).is_empty());
-        assert_eq!(judge(&[Vec::new()])[0].verdict, Verdict::Blocked);
+        assert_eq!(judge(&[], &[Vec::new()])[0].verdict, Verdict::Blocked);
     }
 
     #[test]
@@ -408,8 +424,22 @@ mod tests {
             ms: 90.0,
         };
         let down = HostResult::Failed(Failure::Connect);
-        let game = judge(&[vec![down], vec![slow], vec![reached(200)]]);
+        let game = judge(&[], &[vec![down], vec![slow], vec![reached(200)]]);
         let order: Vec<usize> = rank(&[game]).iter().map(|s| s.dns).collect();
         assert_eq!(order, [2, 1, 0]);
+    }
+
+    #[test]
+    fn an_optional_host_warns_but_does_not_block() {
+        let hosts = [HostCheck {
+            host: "a.example.com".into(),
+            port: 443,
+            check: CheckType::Tls,
+            optional: true,
+        }];
+        let down = HostResult::Failed(Failure::Connect);
+        let report = &judge(&hosts, &[vec![down]])[0];
+        assert_eq!(report.verdict, Verdict::Likely);
+        assert_eq!(report.warnings.len(), 1);
     }
 }

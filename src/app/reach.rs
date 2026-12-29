@@ -57,7 +57,12 @@ impl Reach {
         };
         let mut result = HostResult::Failed(Failure::Connect);
         for ip in addresses.into_iter().take(MAX_ADDRESSES) {
-            result = self.visit(SocketAddr::new(ip.into(), target.port), target);
+            let address = SocketAddr::new(ip.into(), target.port);
+            result = self.visit(address, target);
+            // One retry, so a single lost packet does not read as a block.
+            if matches!(result, HostResult::Failed(_)) {
+                result = self.visit(address, target);
+            }
             if matches!(result, HostResult::Reached { .. }) {
                 break;
             }
@@ -173,6 +178,7 @@ mod tests {
             host: "game.example.com".into(),
             port,
             check,
+            optional: false,
         }
     }
 

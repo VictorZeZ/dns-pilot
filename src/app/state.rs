@@ -1,4 +1,5 @@
 use super::finder::Finder;
+use super::monitor::MatchStatus;
 use super::scanner::{Plan, ScannerState};
 use super::shell::{Prompt, TrayMenu};
 use super::store;
@@ -94,6 +95,9 @@ pub struct AppState {
     pub page: Page,
     pub scanner: ScannerState,
     pub finder: Finder,
+    /// Round trip to the internet right now; None when nothing answers.
+    pub ping_ms: Option<u32>,
+    pub match_status: Option<MatchStatus>,
     pub prompt: Option<Prompt>,
     pub tray_menu: Option<TrayMenu>,
     pub tray_available: bool,
@@ -118,6 +122,8 @@ impl Default for AppState {
             page: Page::Dns,
             scanner: ScannerState::new(store::load()),
             finder: Finder::default(),
+            ping_ms: None,
+            match_status: None,
             prompt: None,
             tray_menu: None,
             tray_available: false,

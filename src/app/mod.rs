@@ -1,5 +1,6 @@
 mod finder;
 mod finder_scan;
+mod monitor;
 mod reach;
 mod scan;
 mod scanner;
@@ -10,6 +11,8 @@ mod updater;
 mod worker;
 
 pub use finder::{Findings, GameFindings};
+pub use monitor::MatchStatus;
+use monitor::Monitor;
 use scanner::Plan;
 pub use scanner::ScannerState;
 pub use shell::{Prompt, TRAY_MENU_TITLE, TrayMenu};
@@ -28,6 +31,7 @@ pub struct DnsApp {
     backend: Arc<dyn DnsBackend>,
     pending: Option<mpsc::Receiver<Outcome>>,
     shell: Shell,
+    monitor: Monitor,
 }
 
 impl DnsApp {
@@ -41,6 +45,7 @@ impl DnsApp {
             backend,
             pending: None,
             shell,
+            monitor: monitor::start(ctx.clone()),
         };
         crate::update::cleanup();
         if app.state.settings.check_on_startup {
@@ -259,6 +264,10 @@ impl DnsApp {
     }
 
     fn poll(&mut self) {
+        while let Ok(sample) = self.monitor.samples.try_recv() {
+            self.state.ping_ms = sample.ping_ms;
+            self.state.match_status = sample.match_status;
+        }
         if self.state.finder.poll() {
             crate::journal::add("Game search finished");
         }

@@ -9,12 +9,12 @@
       { "host": "clientconfig.rpg.riotgames.com", "port": 443, "check": "https" },
       { "host": "auth.riotgames.com", "port": 443, "check": "https" },
       { "host": "entitlements.auth.riotgames.com", "port": 443, "check": "https" },
-      { "host": "euw1.chat.si.riotgames.com", "port": 5223, "check": "tls" },
-      { "host": "prod.euw1.lol.riotgames.com", "port": 2099, "check": "tls" },
-      { "host": "lq.euw1.lol.riotgames.com", "port": 443, "check": "https" },
-      { "host": "euw-blue.lol.sgp.pvp.net", "port": 443, "check": "https" },
-      { "host": "lol.secure.dyn.riotcdn.net", "port": 443, "check": "https" },
-      { "host": "lol.dyn.riotcdn.net", "port": 443, "check": "https" }
+      { "host": "euw1.chat.si.riotgames.com", "port": 5223, "check": "tls", "optional": true },
+      { "host": "prod.euw1.lol.riotgames.com", "port": 2099, "check": "tls", "optional": true },
+      { "host": "lq.euw1.lol.riotgames.com", "port": 443, "check": "https", "optional": true },
+      { "host": "euw-blue.lol.sgp.pvp.net", "port": 443, "check": "https", "optional": true },
+      { "host": "lol.secure.dyn.riotcdn.net", "port": 443, "check": "https", "optional": true },
+      { "host": "lol.dyn.riotcdn.net", "port": 443, "check": "https", "optional": true }
     ]
   }
 ]
