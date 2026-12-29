@@ -1,6 +1,6 @@
 //! Checks every game host through every DNS, off the UI thread.
 use super::reach::Reach;
-use crate::domain::{HostCheck, HostResult, Link, PARALLEL};
+use crate::domain::{HostCheck, HostResult, PARALLEL};
 use crate::platform::DnsBackend;
 use eframe::egui;
 use std::net::IpAddr;
@@ -15,7 +15,6 @@ pub struct Candidate {
 
 pub enum Event {
     Started {
-        link: Option<Link>,
         total: usize,
     },
     /// `candidate` and `host` index the lists given to `start`.
@@ -75,7 +74,7 @@ fn run(
         }
     };
     let total = hosts.len() * candidates.len();
-    let _ = tx.send(Event::Started { link, total });
+    let _ = tx.send(Event::Started { total });
     let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for _ in 0..PARALLEL.min(total) {

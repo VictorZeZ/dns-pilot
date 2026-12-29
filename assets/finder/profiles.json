@@ -1,8 +1,10 @@
 [
   {
     "id": "lol-euw",
+    "game": "lol",
     "name": "League of Legends",
     "region": "EUW",
+    "note": "Matches use UDP to server IP addresses, which DNS cannot change.",
     "hosts": [
       { "host": "clientconfig.rpg.riotgames.com", "port": 443, "check": "https" },
       { "host": "auth.riotgames.com", "port": 443, "check": "https" },

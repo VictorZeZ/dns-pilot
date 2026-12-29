@@ -1,4 +1,5 @@
-use super::scanner::ScannerState;
+use super::finder::Finder;
+use super::scanner::{Plan, ScannerState};
 use super::shell::{Prompt, TrayMenu};
 use super::store;
 use super::updater::{UpdateStatus, Updater};
@@ -31,6 +32,10 @@ pub enum Action {
     OpenWindow,
     OpenSettings,
     StopTask,
+    StartSearch,
+    StopSearch,
+    /// Sets a search result, by its index in the findings.
+    ApplyFound(usize),
     Exit,
 }
 
@@ -38,6 +43,7 @@ pub enum Action {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Task {
     Test,
+    Search,
     Download,
 }
 
@@ -54,11 +60,12 @@ pub enum Slot {
 pub enum Page {
     Dns,
     Scanner,
+    Finder,
     Settings,
 }
 
 impl Page {
-    pub const ALL: [Self; 3] = [Self::Dns, Self::Scanner, Self::Settings];
+    pub const ALL: [Self; 4] = [Self::Dns, Self::Scanner, Self::Finder, Self::Settings];
 }
 
 pub enum Notice {
@@ -86,6 +93,7 @@ pub struct AppState {
     pub paste_error: Option<(Slot, String)>,
     pub page: Page,
     pub scanner: ScannerState,
+    pub finder: Finder,
     pub prompt: Option<Prompt>,
     pub tray_menu: Option<TrayMenu>,
     pub tray_available: bool,
@@ -109,6 +117,7 @@ impl Default for AppState {
             paste_error: None,
             page: Page::Dns,
             scanner: ScannerState::new(store::load()),
+            finder: Finder::default(),
             prompt: None,
             tray_menu: None,
             tray_available: false,
@@ -125,11 +134,19 @@ impl AppState {
     pub fn running_task(&self) -> Option<Task> {
         if self.scanner.scan.is_some() {
             Some(Task::Test)
+        } else if self.finder.running() {
+            Some(Task::Search)
         } else if matches!(self.updater.status, UpdateStatus::Downloading { .. }) {
             Some(Task::Download)
         } else {
             None
         }
+    }
+
+    /// What setting a search result would do; None when already in effect.
+    pub fn finder_plan(&self, dns: usize) -> Option<Plan> {
+        let (kind, name) = self.finder.findings.as_ref()?.dns.get(dns)?;
+        self.scanner.plan_v4(*kind, name)
     }
 
     /// The new version to offer in the header, unless the user skipped it.

@@ -1,7 +1,5 @@
-// The Finder tab that drives these arrives in the next stage.
-#[allow(dead_code, reason = "no UI yet")]
+mod finder;
 mod finder_scan;
-#[allow(dead_code, reason = "no UI yet")]
 mod reach;
 mod scan;
 mod scanner;
@@ -11,6 +9,7 @@ mod store;
 mod updater;
 mod worker;
 
+pub use finder::{Findings, GameFindings};
 use scanner::Plan;
 pub use scanner::ScannerState;
 pub use shell::{Prompt, TRAY_MENU_TITLE, TrayMenu};
@@ -95,6 +94,7 @@ impl DnsApp {
             Action::StopTask => {
                 return match self.state.running_task() {
                     Some(Task::Test) => self.dispatch(ctx, Action::StopScan),
+                    Some(Task::Search) => self.dispatch(ctx, Action::StopSearch),
                     Some(Task::Download) => self.dispatch(ctx, Action::CancelDownload),
                     None => {}
                 };
@@ -110,6 +110,16 @@ impl DnsApp {
                 Some(Plan::Reset(families)) => Job::ResetDirect(families),
                 None => return,
             },
+            Action::ApplyFound(dns) => match self.state.finder_plan(dns) {
+                Some(Plan::Set(configs)) => Job::ApplyDirect(configs),
+                Some(Plan::Reset(families)) => Job::ResetDirect(families),
+                None => return,
+            },
+            Action::StartSearch => return self.start_search(ctx),
+            Action::StopSearch => {
+                crate::journal::add("Search stopped");
+                return self.state.finder.stop();
+            }
             Action::Clear => Job::Clear,
             Action::StartScan => return self.start_scan(ctx),
             Action::StopScan => {
@@ -236,7 +246,22 @@ impl DnsApp {
         self.state.notice = None;
     }
 
+    fn start_search(&mut self, ctx: &egui::Context) {
+        if self.state.running_task().is_some() {
+            return;
+        }
+        let candidates = self.state.scanner.candidates();
+        self.state.notice = None;
+        crate::journal::add("Game search started");
+        self.state
+            .finder
+            .start(ctx.clone(), self.backend.clone(), candidates);
+    }
+
     fn poll(&mut self) {
+        if self.state.finder.poll() {
+            crate::journal::add("Game search finished");
+        }
         if self.state.scanner.poll() {
             crate::journal::add("Test finished");
         }
@@ -284,8 +309,9 @@ impl eframe::App for DnsApp {
         let ctx = ui.ctx().clone();
         let page = self.state.page;
         let action = crate::ui::show(ui, &mut self.state);
-        // A VPN or cable may have changed since the scanner was last open.
-        let entered = page != self.state.page && self.state.page == Page::Scanner;
+        // A VPN or cable may have changed since the page was last open.
+        let entered =
+            page != self.state.page && matches!(self.state.page, Page::Scanner | Page::Finder);
         if let Some(action) = action {
             self.dispatch(&ctx, action);
         } else if entered && self.pending.is_none() {

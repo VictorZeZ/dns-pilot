@@ -23,13 +23,55 @@ pub struct HostCheck {
     pub check: CheckType,
 }
 
+/// A game or launcher the finder offers.
+#[derive(Debug, PartialEq)]
+pub struct Game {
+    /// Names the icon, `assets/finder/<id>.svg`.
+    pub id: &'static str,
+    pub name: &'static str,
+}
+
+const fn game(id: &'static str, name: &'static str) -> Game {
+    Game { id, name }
+}
+
+pub const GAMES: [Game; 11] = [
+    game("steam", "Steam"),
+    game("epic", "Epic"),
+    game("riot", "Riot Client"),
+    game("battlenet", "Battle.net"),
+    game("ea", "EA app"),
+    game("ubisoft", "Ubisoft Connect"),
+    game("rockstar", "Rockstar"),
+    game("lol", "League of Legends"),
+    game("valorant", "Valorant"),
+    game("warframe", "Warframe"),
+    game("fortnite", "Fortnite"),
+];
+
+/// How many games one search can cover.
+pub const MAX_SELECTED: usize = 4;
+
+/// Adds or removes a game; adding past the limit does nothing.
+pub fn toggle_game(selected: &mut Vec<&'static str>, id: &'static str) {
+    if let Some(at) = selected.iter().position(|s| *s == id) {
+        selected.remove(at);
+    } else if selected.len() < MAX_SELECTED {
+        selected.push(id);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
-    /// Also names the icon, `assets/finder/<id>.svg`.
     pub id: String,
+    /// The `Game` these hosts belong to.
+    pub game: String,
     pub name: String,
     pub region: String,
+    /// What DNS cannot fix for this game.
+    #[serde(default)]
+    pub note: Option<String>,
     pub hosts: Vec<HostCheck>,
 }
 
@@ -39,6 +81,9 @@ impl Profile {
         let safe = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
         if id.is_empty() || !id.chars().all(safe) {
             return Err(format!("“{id}” is not a valid profile id."));
+        }
+        if !GAMES.iter().any(|g| g.id == self.game) {
+            return Err(format!("Profile “{id}” belongs to an unknown game."));
         }
         if self.name.trim().is_empty() || self.region.trim().is_empty() {
             return Err(format!("Profile “{id}” needs a name and a region."));
@@ -205,6 +250,47 @@ pub fn judge(results: &[Vec<HostResult>]) -> Vec<Report> {
         .collect()
 }
 
+/// One DNS across all the games searched.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Standing {
+    /// Index into the tested DNS list.
+    pub dns: usize,
+    /// Games for which the verdict is `Likely`.
+    pub likely: usize,
+    pub problems: usize,
+    pub average_ms: Option<f32>,
+}
+
+/// Best first from `games[game][dns]`: most games, then fewest broken hosts,
+/// then the quickest.
+pub fn rank(games: &[Vec<Report>]) -> Vec<Standing> {
+    let count = games.first().map_or(0, Vec::len);
+    let mut list: Vec<Standing> = (0..count)
+        .map(|dns| {
+            let reports = games.iter().filter_map(|game| game.get(dns));
+            let times: Vec<f32> = reports.clone().filter_map(|r| r.average_ms).collect();
+            Standing {
+                dns,
+                likely: reports
+                    .clone()
+                    .filter(|r| r.verdict == Verdict::Likely)
+                    .count(),
+                problems: reports.map(|r| r.problems.len()).sum(),
+                average_ms: (!times.is_empty())
+                    .then(|| times.iter().sum::<f32>() / times.len() as f32),
+            }
+        })
+        .collect();
+    list.sort_by(|a, b| {
+        let time = |s: &Standing| s.average_ms.unwrap_or(f32::INFINITY);
+        b.likely
+            .cmp(&a.likely)
+            .then(a.problems.cmp(&b.problems))
+            .then(time(a).total_cmp(&time(b)))
+    });
+    list
+}
+
 /// Hosts that no tested DNS got through, so changing DNS among them is no help.
 pub fn unfixable(reports: &[Report]) -> Vec<usize> {
     let Some((first, rest)) = reports.split_first() else {
@@ -227,7 +313,7 @@ mod tests {
 
     fn list(id: &str, host: &str, port: u16) -> String {
         format!(
-            r#"[{{"id":"{id}","name":"Game","region":"EUW",
+            r#"[{{"id":"{id}", "game": "lol","name":"Game","region":"EUW",
                 "hosts":[{{"host":"{host}","port":{port},"check":"tls"}}]}}]"#
         )
     }
@@ -302,5 +388,28 @@ mod tests {
         assert_eq!(unfixable(&reports), [0]);
         assert!(unfixable(&[]).is_empty());
         assert_eq!(judge(&[Vec::new()])[0].verdict, Verdict::Blocked);
+    }
+
+    #[test]
+    fn selects_no_more_than_the_limit() {
+        let mut selected = Vec::new();
+        for game in &GAMES {
+            toggle_game(&mut selected, game.id);
+        }
+        assert_eq!(selected.len(), MAX_SELECTED);
+        toggle_game(&mut selected, GAMES[0].id);
+        assert!(!selected.contains(&GAMES[0].id));
+    }
+
+    #[test]
+    fn ranks_by_games_then_problems_then_speed() {
+        let slow = HostResult::Reached {
+            status: Some(200),
+            ms: 90.0,
+        };
+        let down = HostResult::Failed(Failure::Connect);
+        let game = judge(&[vec![down], vec![slow], vec![reached(200)]]);
+        let order: Vec<usize> = rank(&[game]).iter().map(|s| s.dns).collect();
+        assert_eq!(order, [2, 1, 0]);
     }
 }

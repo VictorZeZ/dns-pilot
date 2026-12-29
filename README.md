@@ -10,6 +10,7 @@ A small, clean DNS changer written in Rust with [egui](https://github.com/emilk/
 - Settings stay after the app is closed
 - Scanner: tests a list of well-known DNS servers for ping and packet loss, ranks them and
   sets the selected one (IPv4, IPv6 or both)
+- Finder: checks which DNS can reach a game's servers (League of Legends EUW for now)
 - Add and edit your own DNS servers
 - Light, dark and system themes
 - Tray icon with its own menu; closing can ask, minimize to the tray or exit

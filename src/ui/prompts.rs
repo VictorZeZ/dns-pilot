@@ -37,6 +37,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
         Prompt::StopTask { .. } => {
             let body = match task {
                 Some(Task::Test) => "A DNS test is running and will be stopped.",
+                Some(Task::Search) => "A game search is running and will be stopped.",
                 Some(Task::Download) => "An update is downloading and will be cancelled.",
                 // It finished while the question was open.
                 None => "Nothing is running any more.",

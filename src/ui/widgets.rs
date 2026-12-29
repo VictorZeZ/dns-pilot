@@ -106,6 +106,68 @@ pub fn icon_button(
     response.on_hover_text(label).clicked()
 }
 
+/// A selectable card with an icon above its name.
+pub fn tile(
+    ui: &mut Ui,
+    rect: Rect,
+    icon: egui::ImageSource<'_>,
+    label: &str,
+    selected: bool,
+    enabled: bool,
+) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let id = ui.scope_id().with(("tile", label));
+    let response = clickable(ui.interact(rect, id, sense), enabled);
+    let ctx = ui.ctx();
+    let hover = ctx.animate_bool_with_time(id, enabled && response.hovered(), HOVER);
+    let on = ctx.animate_bool_with_time(id.with("on"), selected, ANIM);
+    let colors = theme::colors();
+    let base = mix(colors.surface, colors.accent, on * 0.35);
+    let shape = if enabled && response.is_pointer_button_down_on() {
+        rect.shrink(1.5)
+    } else {
+        rect
+    };
+    ui.painter().rect_filled(
+        shape,
+        theme::RADIUS,
+        mix(base, colors.highlight, hover * 0.08),
+    );
+    let border = colors.accent.gamma_multiply(on);
+    ui.painter().rect_stroke(
+        shape,
+        theme::RADIUS,
+        Stroke::new(1.0_f32, border),
+        egui::StrokeKind::Middle,
+    );
+    focus_ring(ui, &response, shape);
+    let ink = if enabled {
+        colors.text
+    } else {
+        mix(colors.surface, colors.muted, 0.55)
+    };
+    let at = rect.center() - vec2(0.0, 9.0);
+    Image::new(icon)
+        .tint(ink)
+        .paint_at(ui, Rect::from_center_size(at, vec2(22.0, 22.0)));
+    ui.painter()
+        .with_clip_rect(rect.intersect(ui.clip_rect()))
+        .text(
+            rect.center_bottom() - vec2(0.0, 12.0),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(11.0),
+            ink,
+        );
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, selected, label));
+    response
+}
+
 /// Outlines the widget that has keyboard focus.
 fn focus_ring(ui: &Ui, response: &egui::Response, rect: Rect) {
     if response.has_focus() {

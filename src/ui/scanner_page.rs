@@ -29,7 +29,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
 }
 
 fn list_page(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) {
-    controls(ui, &mut state.scanner, action);
+    controls(ui, &mut state.scanner, state.finder.running(), action);
     ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
         apply_bar(ui, state, action);
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
@@ -54,7 +54,7 @@ fn family_lists(ui: &mut Ui, state: &mut AppState, action: &mut Option<Action>) 
     });
 }
 
-fn controls(ui: &mut Ui, scanner: &mut ScannerState, action: &mut Option<Action>) {
+fn controls(ui: &mut Ui, scanner: &mut ScannerState, searching: bool, action: &mut Option<Action>) {
     let running = scanner.scan.is_some();
     let count = scanner.targets().len();
     let segments = Depth::ALL.map(|d| Segment {
@@ -79,7 +79,8 @@ fn controls(ui: &mut Ui, scanner: &mut ScannerState, action: &mut Option<Action>
         } else {
             ("Start test", theme::colors().accent, Action::StartScan)
         };
-        if widgets::button(ui, label, fill, width, count > 0) {
+        // A search running alongside would distort both measurements.
+        if widgets::button(ui, label, fill, width, count > 0 && !searching) {
             *action = Some(next);
         }
         let clearable = !running && scanner.tested();

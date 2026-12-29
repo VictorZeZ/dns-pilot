@@ -1,5 +1,6 @@
 mod add_page;
 mod dns_page;
+mod finder_page;
 mod header;
 mod log_page;
 mod modal;

@@ -1,4 +1,5 @@
 //! Scanner page state: the list, the test results and the add form.
+use super::finder_scan::Candidate;
 use super::scan::{Event, Scan};
 use super::store::{self, Store};
 use crate::domain::{
@@ -88,6 +89,17 @@ impl ScannerState {
         self.live.iter().chain(&self.providers)
     }
 
+    /// Every entry with an IPv4 server, for the finder to try.
+    pub(super) fn candidates(&self) -> Vec<(Kind, Candidate)> {
+        self.entries()
+            .filter_map(|p| {
+                let servers: Vec<IpAddr> = p.addresses(FamilyChoice::V4).collect();
+                let name = p.name.clone();
+                (!servers.is_empty()).then_some((p.kind, Candidate { name, servers }))
+            })
+            .collect()
+    }
+
     pub fn tested(&self) -> bool {
         !self.results.is_empty()
     }
@@ -132,8 +144,18 @@ impl ScannerState {
     /// None when nothing is selected or it is already in effect.
     pub fn plan(&self) -> Option<Plan> {
         let provider = self.selected()?;
-        let link = self.link.as_ref()?;
         let families = provider.effective(self.choice)?.families();
+        self.plan_for(provider, families)
+    }
+
+    /// The plan for one entry's IPv4 servers, which is what the finder tests.
+    pub(super) fn plan_v4(&self, kind: Kind, name: &str) -> Option<Plan> {
+        let provider = self.entries().find(|p| p.kind == kind && p.name == name)?;
+        self.plan_for(provider, &[IpFamily::V4])
+    }
+
+    fn plan_for(&self, provider: &Provider, families: &[IpFamily]) -> Option<Plan> {
+        let link = self.link.as_ref()?;
         match provider.kind {
             Kind::Current => None,
             Kind::Automatic => {

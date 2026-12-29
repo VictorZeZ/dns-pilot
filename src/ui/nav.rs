@@ -34,6 +34,7 @@ pub fn show(ui: &mut Ui, bar: Rect, state: &mut AppState) {
         let (icon, label) = match page {
             Page::Dns => (include_image!("../../assets/dns.svg"), "DNS"),
             Page::Scanner => (include_image!("../../assets/scan.svg"), "Scanner"),
+            Page::Finder => (include_image!("../../assets/finder.svg"), "Finder"),
             Page::Settings => (include_image!("../../assets/settings.svg"), "Settings"),
         };
         let rect = part(i as f32);
