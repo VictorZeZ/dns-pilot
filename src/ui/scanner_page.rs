@@ -246,7 +246,7 @@ fn origin(kind: Kind) -> (Color32, &'static str) {
 }
 
 /// Ping and loss text with the colour that rates them.
-fn rating(quality: Quality) -> (String, Color32) {
+pub fn rating(quality: Quality) -> (String, Color32) {
     let Some(ping) = quality.ping_ms else {
         return ("No response".to_owned(), theme::colors().danger);
     };

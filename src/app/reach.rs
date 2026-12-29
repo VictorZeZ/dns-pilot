@@ -86,12 +86,8 @@ impl Reach {
     }
 
     fn visit(&self, address: SocketAddr, target: &HostCheck) -> HostResult {
-        let started = Instant::now();
         match self.follow(address, target) {
-            Ok(status) => HostResult::Reached {
-                status,
-                ms: started.elapsed().as_secs_f32() * 1000.0,
-            },
+            Ok(status) => HostResult::Reached { status },
             Err(failure) => HostResult::Failed(failure),
         }
     }

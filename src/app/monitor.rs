@@ -1,20 +1,19 @@
-//! Live readings, taken off the UI thread: internet ping and the match log.
+//! Live readings, taken off the UI thread: DNS ping and the match log.
+use super::scan;
 use crate::domain::{MatchPing, install_path, parse_netlog};
-use crate::platform;
+use crate::platform::{self, DnsBackend};
 use eframe::egui;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
-/// Well-known anycast addresses; the second covers a blocked first.
-const TARGETS: [Ipv4Addr; 2] = [Ipv4Addr::new(8, 8, 8, 8), Ipv4Addr::new(1, 1, 1, 1)];
 const INTERVAL: Duration = Duration::from_secs(1);
 const TIMEOUT: Duration = Duration::from_millis(900);
-/// The log grows slowly, so it is read less often than the ping.
-const LOG_EVERY: u32 = 5;
+/// Adapters and the log change slowly, so they are read less often.
+const REFRESH_EVERY: u32 = 5;
 /// The game adds a row about every 10 seconds during a match.
 const LIVE_AGE: Duration = Duration::from_secs(60);
 const TAIL: u64 = 64 * 1024;
@@ -36,16 +35,18 @@ pub struct Monitor {
     pub samples: mpsc::Receiver<Sample>,
 }
 
-pub fn start(ctx: egui::Context) -> Monitor {
+pub fn start(ctx: egui::Context, backend: Arc<dyn DnsBackend>) -> Monitor {
     let (tx, samples) = mpsc::channel();
     std::thread::spawn(move || {
         let mut match_status = None;
+        let mut servers = Vec::new();
         for round in 0_u32.. {
             let started = Instant::now();
-            if round % LOG_EVERY == 0 {
+            if round % REFRESH_EVERY == 0 {
+                servers = backend.active_dns();
                 match_status = read_match();
             }
-            let ping_ms = TARGETS.iter().find_map(|t| platform::ping(*t, TIMEOUT));
+            let ping_ms = dns_ping(&servers, round);
             let sample = Sample {
                 ping_ms,
                 match_status,
@@ -58,6 +59,16 @@ pub fn start(ctx: egui::Context) -> Monitor {
         }
     });
     Monitor { samples }
+}
+
+/// Round trip to the preferred server, or the alternate if that one is silent,
+/// along the normal route.
+fn dns_ping(servers: &[IpAddr], round: u32) -> Option<u32> {
+    servers.iter().take(2).find_map(|ip| {
+        let socket = scan::connect(*ip, None).ok()?;
+        let id = socket.local_addr().ok()?.port();
+        scan::ask(&socket, id, round, TIMEOUT).map(|ms| ms.round() as u32)
+    })
 }
 
 fn game_logs() -> PathBuf {

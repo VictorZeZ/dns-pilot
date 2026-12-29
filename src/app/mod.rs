@@ -10,7 +10,7 @@ mod store;
 mod updater;
 mod worker;
 
-pub use finder::{Findings, GameFindings};
+pub use finder::{Finder, Findings};
 pub use monitor::MatchStatus;
 use monitor::Monitor;
 use scanner::Plan;
@@ -42,10 +42,10 @@ impl DnsApp {
                 tray_available: shell.has_tray(),
                 ..AppState::default()
             },
+            monitor: monitor::start(ctx.clone(), backend.clone()),
             backend,
             pending: None,
             shell,
-            monitor: monitor::start(ctx.clone()),
         };
         crate::update::cleanup();
         if app.state.settings.check_on_startup {
@@ -123,7 +123,7 @@ impl DnsApp {
             Action::StartSearch => return self.start_search(ctx),
             Action::StopSearch => {
                 crate::journal::add("Search stopped");
-                return self.state.finder.stop();
+                return self.state.finder.back();
             }
             Action::Clear => Job::Clear,
             Action::StartScan => return self.start_scan(ctx),

@@ -11,7 +11,7 @@ mod settings;
 pub use dns::{DnsConfig, DnsStatus, IpFamily};
 pub use finder::{
     CheckType, Failure, GAMES, Game, HostCheck, HostResult, MAX_SELECTED, Problem, Profile, Report,
-    Standing, Verdict, http_status, judge, parse_profiles, rank, toggle_game, unfixable,
+    Standing, http_status, judge, parse_profiles, rank, toggle_game, unfixable,
 };
 pub use link::Link;
 pub use match_log::{MatchPing, install_path, parse_netlog};

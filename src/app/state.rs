@@ -151,8 +151,8 @@ impl AppState {
 
     /// What setting a search result would do; None when already in effect.
     pub fn finder_plan(&self, dns: usize) -> Option<Plan> {
-        let (kind, name) = self.finder.findings.as_ref()?.dns.get(dns)?;
-        self.scanner.plan_v4(*kind, name)
+        let provider = self.finder.findings.as_ref()?.dns.get(dns)?;
+        self.scanner.plan_v4(provider.kind, &provider.name)
     }
 
     /// The new version to offer in the header, unless the user skipped it.

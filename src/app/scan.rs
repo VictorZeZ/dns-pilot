@@ -99,7 +99,7 @@ pub(super) fn connect(ip: IpAddr, index: Option<u32>) -> std::io::Result<UdpSock
 }
 
 /// Round trip of one query in milliseconds, or None if it was lost.
-fn ask(socket: &UdpSocket, id: u16, sample: u32, timeout: Duration) -> Option<f32> {
+pub(super) fn ask(socket: &UdpSocket, id: u16, sample: u32, timeout: Duration) -> Option<f32> {
     let sent = Instant::now();
     socket.send(&dns_query(id, sample)).ok()?;
     let mut reply = [0_u8; 512];
@@ -116,7 +116,7 @@ fn ask(socket: &UdpSocket, id: u16, sample: u32, timeout: Duration) -> Option<f3
     }
 }
 
-fn probe(ip: IpAddr, index: Option<u32>, depth: Depth, stop: &AtomicBool) -> Stats {
+pub(super) fn probe(ip: IpAddr, index: Option<u32>, depth: Depth, stop: &AtomicBool) -> Stats {
     // No route (for example no IPv6) counts as every probe lost.
     let Ok(socket) = connect(ip, index) else {
         return Stats::from_samples(&vec![None; depth.samples() as usize]);

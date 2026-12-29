@@ -1,11 +1,13 @@
 //! Finder tab state: the chosen games, the running search and its findings.
 use super::finder_scan::{self, Candidate, Event, FinderScan};
 use crate::domain::{
-    HostCheck, HostResult, Kind, Profile, Report, Standing, judge, parse_profiles, rank,
-    toggle_game,
+    FamilyChoice, GAMES, HostCheck, HostResult, Profile, Provider, Report, Standing, Stats, judge,
+    parse_profiles, rank, toggle_game,
 };
 use crate::platform::DnsBackend;
 use eframe::egui;
+use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 
@@ -19,7 +21,7 @@ pub struct GameFindings {
 
 pub struct Findings {
     /// The DNS entries that were tested; reports and standings index this.
-    pub dns: Vec<(Kind, String)>,
+    pub dns: Vec<Provider>,
     pub games: Vec<GameFindings>,
     /// Best first.
     pub ranking: Vec<Standing>,
@@ -27,7 +29,8 @@ pub struct Findings {
 
 struct Search {
     scan: FinderScan,
-    dns: Vec<(Kind, String)>,
+    dns: Vec<Provider>,
+    pings: HashMap<IpAddr, Stats>,
     profiles: Vec<Profile>,
     /// `results[dns][host]`, with the hosts of all profiles in a row.
     results: Vec<Vec<Option<HostResult>>>,
@@ -40,8 +43,12 @@ pub struct Finder {
     pub profiles: Vec<Profile>,
     pub selected: Vec<&'static str>,
     pub findings: Option<Findings>,
-    /// The result whose details are shown.
-    pub open: Option<usize>,
+    /// The result picked in the list, by its index in the findings.
+    pub chosen: Option<usize>,
+    /// The results step is showing instead of the game picker.
+    pub in_results: bool,
+    /// What the current results are for.
+    pub searched: Vec<&'static str>,
     pub error: Option<String>,
     search: Option<Search>,
 }
@@ -57,7 +64,9 @@ impl Default for Finder {
             profiles,
             selected: Vec::new(),
             findings: None,
-            open: None,
+            chosen: None,
+            in_results: false,
+            searched: Vec::new(),
             error,
             search: None,
         }
@@ -79,10 +88,10 @@ impl Finder {
 
     /// What the running search is doing.
     pub fn activity(&self) -> Option<String> {
-        let search = self.search.as_ref()?;
+        let search = self.search.as_ref().filter(|s| s.done > 0)?;
         let total: usize = search.results.iter().map(Vec::len).sum();
         let (dns, host) = search.latest;
-        let name = &search.dns.get(dns)?.1;
+        let name = &search.dns.get(dns)?.name;
         let mut hosts = search.profiles.iter().flat_map(|p| &p.hosts);
         let host = &hosts.nth(host)?.host;
         Some(format!("{} of {total}: {name}, {host}", search.done))
@@ -104,7 +113,7 @@ impl Finder {
         &mut self,
         ctx: egui::Context,
         backend: Arc<dyn DnsBackend>,
-        candidates: Vec<(Kind, Candidate)>,
+        dns: Vec<Provider>,
     ) {
         let profiles: Vec<Profile> = self
             .profiles
@@ -113,21 +122,29 @@ impl Finder {
             .cloned()
             .collect();
         let hosts: Vec<HostCheck> = profiles.iter().flat_map(|p| p.hosts.clone()).collect();
-        if hosts.is_empty() || candidates.is_empty() {
+        if hosts.is_empty() || dns.is_empty() {
             return;
         }
-        let dns = candidates
+        let results = vec![vec![None; hosts.len()]; dns.len()];
+        let candidates = dns
             .iter()
-            .map(|(kind, c)| (*kind, c.name.clone()))
+            .map(|p| Candidate {
+                servers: p.addresses(FamilyChoice::V4).collect(),
+            })
             .collect();
-        let results = vec![vec![None; hosts.len()]; candidates.len()];
-        let candidates = candidates.into_iter().map(|(_, c)| c).collect();
         self.findings = None;
-        self.open = None;
+        self.chosen = None;
         self.error = None;
+        self.in_results = true;
+        self.searched = GAMES
+            .iter()
+            .map(|g| g.id)
+            .filter(|id| self.selected.contains(id))
+            .collect();
         self.search = Some(Search {
             scan: finder_scan::start(ctx, backend, hosts, candidates),
             dns,
+            pings: HashMap::new(),
             profiles,
             results,
             done: 0,
@@ -135,9 +152,20 @@ impl Finder {
         });
     }
 
-    /// A partial search cannot be judged fairly, so it is discarded.
-    pub(super) fn stop(&mut self) {
+    /// Returns to the picker. Results are dropped, so old ones can never be
+    /// taken for a new selection.
+    pub fn back(&mut self) {
         self.search = None;
+        self.findings = None;
+        self.chosen = None;
+        self.error = None;
+        self.in_results = false;
+    }
+
+    /// The top result, when it opens at least one game.
+    pub fn best(&self) -> Option<usize> {
+        let first = self.findings.as_ref()?.ranking.first()?;
+        (first.likely > 0).then_some(first.dns)
     }
 
     /// Takes new events; returns true when a search has just completed.
@@ -149,6 +177,9 @@ impl Finder {
             match search.scan.events.try_recv() {
                 Ok(Event::Started { total }) => {
                     crate::journal::add(format!("Running {total} host checks"));
+                }
+                Ok(Event::Measured(ip, stats)) => {
+                    search.pings.insert(ip, stats);
                 }
                 Ok(Event::Checked {
                     candidate,
@@ -173,13 +204,14 @@ impl Finder {
         let Some(search) = self.search.take() else {
             return false;
         };
-        self.findings = findings(search.dns, search.profiles, &search.results);
+        self.findings = findings(search.dns, search.profiles, &search.results, &search.pings);
         if let Some(findings) = &self.findings {
             log(findings, &search.results);
         }
         if self.findings.is_none() && self.error.is_none() {
             self.error = Some("The search ended early. Try again.".into());
         }
+        self.chosen = self.best();
         self.findings.is_some()
     }
 }
@@ -192,7 +224,7 @@ fn log(findings: &Findings, results: &[Vec<Option<HostResult>>]) {
         .flat_map(|g| &g.profile.hosts)
         .collect();
     for standing in findings.ranking.iter().rev() {
-        let (Some((_, name)), Some(row)) =
+        let (Some(Provider { name, .. }), Some(row)) =
             (findings.dns.get(standing.dns), results.get(standing.dns))
         else {
             continue;
@@ -217,9 +249,10 @@ fn short(result: HostResult) -> String {
 
 /// None unless every check reported back.
 fn findings(
-    dns: Vec<(Kind, String)>,
+    dns: Vec<Provider>,
     profiles: Vec<Profile>,
     results: &[Vec<Option<HostResult>>],
+    pings: &HashMap<IpAddr, Stats>,
 ) -> Option<Findings> {
     let complete: Vec<Vec<HostResult>> = results
         .iter()
@@ -241,7 +274,12 @@ fn findings(
     }
     let reports: Vec<Vec<Report>> = games.iter().map(|g| g.reports.clone()).collect();
     Some(Findings {
-        ranking: rank(&reports),
+        ranking: rank(
+            &reports,
+            &dns.iter()
+                .map(|p| p.measure(FamilyChoice::V4, pings))
+                .collect::<Vec<_>>(),
+        ),
         dns,
         games,
     })
@@ -260,8 +298,10 @@ mod tests {
     fn judges_only_a_complete_search() {
         let profiles = parse_profiles(PROFILES).unwrap();
         let hosts = profiles[0].hosts.len();
-        let dns = vec![(Kind::Builtin, "a".to_owned())];
+        let dns = vec![
+            Provider::custom("a", &["1.1.1.1".into(), String::new()], &Default::default()).unwrap(),
+        ];
         let results = vec![vec![None; hosts]];
-        assert!(findings(dns, profiles, &results).is_none());
+        assert!(findings(dns, profiles, &results, &HashMap::new()).is_none());
     }
 }

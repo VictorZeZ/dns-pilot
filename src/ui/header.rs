@@ -85,7 +85,7 @@ fn ping(ui: &mut Ui, bar: egui::Rect, offered: bool, ping_ms: Option<u32>) {
         colors.text,
     );
     ui.interact(area, ui.scope_id().with("ping"), Sense::hover())
-        .on_hover_text("Internet ping right now, through your VPN if one is on");
+        .on_hover_text("Ping to the DNS you are using right now");
 }
 
 /// The two small buttons shown while a new version waits for a decision.

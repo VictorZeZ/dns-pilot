@@ -1,5 +1,4 @@
 //! Scanner page state: the list, the test results and the add form.
-use super::finder_scan::Candidate;
 use super::scan::{Event, Scan};
 use super::store::{self, Store};
 use crate::domain::{
@@ -90,13 +89,10 @@ impl ScannerState {
     }
 
     /// Every entry with an IPv4 server, for the finder to try.
-    pub(super) fn candidates(&self) -> Vec<(Kind, Candidate)> {
+    pub(super) fn candidates(&self) -> Vec<Provider> {
         self.entries()
-            .filter_map(|p| {
-                let servers: Vec<IpAddr> = p.addresses(FamilyChoice::V4).collect();
-                let name = p.name.clone();
-                (!servers.is_empty()).then_some((p.kind, Candidate { name, servers }))
-            })
+            .filter(|p| p.addresses(FamilyChoice::V4).next().is_some())
+            .cloned()
             .collect()
     }
 

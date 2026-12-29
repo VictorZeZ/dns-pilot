@@ -1,10 +1,9 @@
 use crate::domain::{DnsConfig, DnsStatus, IpFamily, Link};
 use crate::error::Result;
 use socket2::Socket;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 mod instance;
 pub use instance::{claim_instance, listen_for_restore, show_already_running, signal_restore};
@@ -25,6 +24,10 @@ pub trait DnsBackend: Send + Sync {
     fn status(&self, adapter: &str) -> Result<DnsStatus>;
     fn apply(&self, adapter: &str, config: &DnsConfig) -> Result<()>;
     fn clear(&self, adapter: &str, families: &[IpFamily]) -> Result<()>;
+    /// The servers Windows is asking right now, through a VPN if one is on.
+    fn active_dns(&self) -> Vec<IpAddr> {
+        Vec::new()
+    }
     /// The physical adapter that reaches the internet, even while a VPN is on.
     fn direct_link(&self) -> Option<Link> {
         None
@@ -54,18 +57,6 @@ pub fn remove_native_shadow(cc: &eframe::CreationContext<'_>) {
     }
     #[cfg(not(windows))]
     let _ = cc;
-}
-
-/// One ICMP echo along the normal route, so a VPN is included. None when it
-/// is lost.
-pub fn ping(target: Ipv4Addr, timeout: Duration) -> Option<u32> {
-    #[cfg(windows)]
-    return windows::ping(target, timeout);
-    #[cfg(not(windows))]
-    {
-        let _ = (target, timeout);
-        None
-    }
 }
 
 /// Riot's description of the League install, and the default install folder.

@@ -24,7 +24,7 @@ pub fn show(ui: &mut Ui, bar: Rect, state: &mut AppState) {
             .animate_value_with_time(ui.scope_id().with("nav"), index as f32, theme::PAGE);
     let part = |x: f32| {
         Rect::from_min_size(bar.min + vec2(x * width, 0.0), vec2(width, HEIGHT))
-            .shrink2(vec2(14.0, 6.0))
+            .shrink2(vec2(6.0, 6.0))
     };
     let highlight = mix(theme::colors().surface, theme::colors().accent, 0.25);
     ui.painter()

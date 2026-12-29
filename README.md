@@ -11,7 +11,7 @@ A small, clean DNS changer written in Rust with [egui](https://github.com/emilk/
 - Scanner: tests a list of well-known DNS servers for ping and packet loss, ranks them and
   sets the selected one (IPv4, IPv6 or both)
 - Finder: checks which DNS can reach a game's servers (League of Legends EUW for now)
-- Live internet ping in the title bar, and your real League of Legends match ping from the game's log
+- Live ping to the DNS in use in the title bar, and your real League of Legends match ping from the game's log
 - Add and edit your own DNS servers
 - Light, dark and system themes
 - Tray icon with its own menu; closing can ask, minimize to the tray or exit

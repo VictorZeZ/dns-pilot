@@ -1,6 +1,7 @@
 //! Checks every game host through every DNS, off the UI thread.
 use super::reach::Reach;
-use crate::domain::{HostCheck, HostResult, PARALLEL};
+use super::scan;
+use crate::domain::{Depth, HostCheck, HostResult, PARALLEL, Stats};
 use crate::platform::DnsBackend;
 use eframe::egui;
 use std::net::IpAddr;
@@ -9,7 +10,6 @@ use std::sync::{Arc, mpsc};
 
 /// One DNS to try: its preferred server first.
 pub struct Candidate {
-    pub name: String,
     pub servers: Vec<IpAddr>,
 }
 
@@ -17,6 +17,7 @@ pub enum Event {
     Started {
         total: usize,
     },
+    Measured(IpAddr, Stats),
     /// `candidate` and `host` index the lists given to `start`.
     Checked {
         candidate: usize,
@@ -73,28 +74,46 @@ fn run(
             return;
         }
     };
+    let index = link.as_ref().map(|l| l.index);
     let total = hosts.len() * candidates.len();
     let _ = tx.send(Event::Started { total });
+    let mut servers: Vec<IpAddr> = candidates.iter().flat_map(|c| c.servers.clone()).collect();
+    servers.sort_unstable();
+    servers.dedup();
+    // Pings run first, so that the host checks cannot slow them down.
+    parallel(servers.len(), stop, |job| {
+        let ip = servers[job];
+        let stats = scan::probe(ip, index, Depth::Standard, stop);
+        // A stopped probe is cut short and must not be kept.
+        if !stop.load(Ordering::Relaxed) {
+            let _ = tx.send(Event::Measured(ip, stats));
+            ctx.request_repaint();
+        }
+    });
+    parallel(total, stop, |job| {
+        let (candidate, host) = (job / hosts.len(), job % hosts.len());
+        let result = reach.check(&candidates[candidate].servers, &hosts[host]);
+        let _ = tx.send(Event::Checked {
+            candidate,
+            host,
+            result,
+        });
+        ctx.request_repaint();
+    });
+}
+
+/// Runs `work` for each job number on a few threads, until done or stopped.
+fn parallel(jobs: usize, stop: &AtomicBool, work: impl Fn(usize) + Sync) {
     let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
-        for _ in 0..PARALLEL.min(total) {
+        for _ in 0..PARALLEL.min(jobs) {
             scope.spawn(|| {
                 loop {
                     let job = next.fetch_add(1, Ordering::Relaxed);
-                    if job >= total || stop.load(Ordering::Relaxed) {
+                    if job >= jobs || stop.load(Ordering::Relaxed) {
                         break;
                     }
-                    let (candidate, host) = (job / hosts.len(), job % hosts.len());
-                    let result = reach.check(&candidates[candidate].servers, &hosts[host]);
-                    let event = Event::Checked {
-                        candidate,
-                        host,
-                        result,
-                    };
-                    if tx.send(event).is_err() {
-                        break;
-                    }
-                    ctx.request_repaint();
+                    work(job);
                 }
             });
         }

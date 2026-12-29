@@ -1,4 +1,5 @@
 //! Game profiles: the hosts that must be reachable for a game to work.
+use super::Quality;
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::net::IpAddr;
@@ -33,20 +34,34 @@ pub struct Game {
     /// Names the icon, `assets/finder/<id>.svg`.
     pub id: &'static str,
     pub name: &'static str,
+    /// A launcher or client rather than a game.
+    pub app: bool,
 }
 
 const fn game(id: &'static str, name: &'static str) -> Game {
-    Game { id, name }
+    Game {
+        id,
+        name,
+        app: false,
+    }
+}
+
+const fn app(id: &'static str, name: &'static str) -> Game {
+    Game {
+        id,
+        name,
+        app: true,
+    }
 }
 
 pub const GAMES: [Game; 11] = [
-    game("steam", "Steam"),
-    game("epic", "Epic"),
-    game("riot", "Riot Client"),
-    game("battlenet", "Battle.net"),
-    game("ea", "EA app"),
-    game("ubisoft", "Ubisoft Connect"),
-    game("rockstar", "Rockstar"),
+    app("steam", "Steam"),
+    app("epic", "Epic"),
+    app("riot", "Riot Client"),
+    app("battlenet", "Battle.net"),
+    app("ea", "EA app"),
+    app("ubisoft", "Ubisoft Connect"),
+    app("rockstar", "Rockstar"),
     game("lol", "League of Legends"),
     game("valorant", "Valorant"),
     game("warframe", "Warframe"),
@@ -158,7 +173,6 @@ pub enum HostResult {
     Reached {
         /// Only for HTTPS checks.
         status: Option<u16>,
-        ms: f32,
     },
 }
 
@@ -185,8 +199,6 @@ pub struct Report {
     pub warnings: Vec<(usize, Problem)>,
     /// Hosts that answered 403 to every DNS, which may or may not be a block.
     pub unclear: Vec<usize>,
-    /// Average time to answer, for ranking; None when nothing answered.
-    pub average_ms: Option<f32>,
 }
 
 const FORBIDDEN: u16 = 403;
@@ -217,25 +229,21 @@ pub fn judge(hosts: &[HostCheck], results: &[Vec<HostResult>]) -> Vec<Report> {
         .map(|row| {
             let mut problems = Vec::new();
             let mut unclear = Vec::new();
-            let mut times = Vec::new();
             for (host, result) in row.iter().enumerate() {
                 match *result {
                     HostResult::Failed(failure) => {
                         problems.push((host, Problem::Unreachable(failure)));
                     }
-                    HostResult::Reached { status, ms } => {
-                        times.push(ms);
-                        match status {
-                            Some(LEGALLY_UNAVAILABLE) => {
-                                problems.push((host, Problem::Refused(LEGALLY_UNAVAILABLE)));
-                            }
-                            Some(FORBIDDEN) if accepted(host) => {
-                                problems.push((host, Problem::Refused(FORBIDDEN)));
-                            }
-                            Some(FORBIDDEN) => unclear.push(host),
-                            _ => {}
+                    HostResult::Reached { status } => match status {
+                        Some(LEGALLY_UNAVAILABLE) => {
+                            problems.push((host, Problem::Refused(LEGALLY_UNAVAILABLE)));
                         }
-                    }
+                        Some(FORBIDDEN) if accepted(host) => {
+                            problems.push((host, Problem::Refused(FORBIDDEN)));
+                        }
+                        Some(FORBIDDEN) => unclear.push(host),
+                        _ => {}
+                    },
                 }
             }
             let (warnings, problems): (Vec<_>, Vec<_>) = problems
@@ -247,14 +255,11 @@ pub fn judge(hosts: &[HostCheck], results: &[Vec<HostResult>]) -> Vec<Report> {
             } else {
                 Verdict::Blocked
             };
-            let average_ms =
-                (!times.is_empty()).then(|| times.iter().sum::<f32>() / times.len() as f32);
             Report {
                 verdict,
                 problems,
                 warnings,
                 unclear,
-                average_ms,
             }
         })
         .collect()
@@ -269,17 +274,18 @@ pub struct Standing {
     pub likely: usize,
     pub problems: usize,
     pub warnings: usize,
-    pub average_ms: Option<f32>,
+    /// Ping and loss of the DNS server itself.
+    pub quality: Option<Quality>,
 }
 
-/// Best first from `games[game][dns]`: most games, then fewest broken hosts,
-/// then the quickest.
-pub fn rank(games: &[Vec<Report>]) -> Vec<Standing> {
-    let count = games.first().map_or(0, Vec::len);
-    let mut list: Vec<Standing> = (0..count)
-        .map(|dns| {
+/// Best first from `games[game][dns]` and each DNS's quality: most games, then
+/// fewest broken hosts, then the better connection.
+pub fn rank(games: &[Vec<Report>], quality: &[Option<Quality>]) -> Vec<Standing> {
+    let mut list: Vec<Standing> = quality
+        .iter()
+        .enumerate()
+        .map(|(dns, quality)| {
             let reports = games.iter().filter_map(|game| game.get(dns));
-            let times: Vec<f32> = reports.clone().filter_map(|r| r.average_ms).collect();
             Standing {
                 dns,
                 likely: reports
@@ -288,18 +294,17 @@ pub fn rank(games: &[Vec<Report>]) -> Vec<Standing> {
                     .count(),
                 problems: reports.clone().map(|r| r.problems.len()).sum(),
                 warnings: reports.map(|r| r.warnings.len()).sum(),
-                average_ms: (!times.is_empty())
-                    .then(|| times.iter().sum::<f32>() / times.len() as f32),
+                quality: *quality,
             }
         })
         .collect();
     list.sort_by(|a, b| {
-        let time = |s: &Standing| s.average_ms.unwrap_or(f32::INFINITY);
+        let score = |s: &Standing| s.quality.map_or(0.0, |q| q.score());
         b.likely
             .cmp(&a.likely)
             .then(a.problems.cmp(&b.problems))
+            .then(score(b).total_cmp(&score(a)))
             .then(a.warnings.cmp(&b.warnings))
-            .then(time(a).total_cmp(&time(b)))
     });
     list
 }
@@ -371,7 +376,6 @@ mod tests {
     fn reached(status: u16) -> HostResult {
         HostResult::Reached {
             status: Some(status),
-            ms: 10.0,
         }
     }
 
@@ -418,14 +422,17 @@ mod tests {
     }
 
     #[test]
-    fn ranks_by_games_then_problems_then_speed() {
-        let slow = HostResult::Reached {
-            status: Some(200),
-            ms: 90.0,
-        };
+    fn ranks_by_access_before_ping() {
         let down = HostResult::Failed(Failure::Connect);
-        let game = judge(&[], &[vec![down], vec![slow], vec![reached(200)]]);
-        let order: Vec<usize> = rank(&[game]).iter().map(|s| s.dns).collect();
+        let game = judge(&[], &[vec![down], vec![reached(200)], vec![reached(200)]]);
+        let ping = |ms| {
+            Some(Quality {
+                ping_ms: Some(ms),
+                loss_percent: 0.0,
+            })
+        };
+        let quality = [ping(5.0), ping(90.0), ping(20.0)];
+        let order: Vec<usize> = rank(&[game], &quality).iter().map(|s| s.dns).collect();
         assert_eq!(order, [2, 1, 0]);
     }
 
